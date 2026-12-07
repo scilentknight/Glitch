@@ -1,0 +1,449 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum MunicipalityType {
+  METROPOLITAN
+  SUB_METROPOLITAN
+  MUNICIPALITY
+  RURAL_MUNICIPALITY
+}
+enum Role {
+  CUSTOMER
+  ADMIN
+}
+enum ProductStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+enum OrderStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  PACKED
+  SHIPPED
+  DELIVERED
+  CANCELLED
+  REFUNDED
+}
+enum Provider {
+  ESEWA
+  KHALTI
+  CONNECTIPS
+  COD
+}
+model User {
+  id Int @id @default(autoincrement())
+  firstName String
+  lastName String
+  /// Login identity and email deduplication.
+  email String @unique @db.VarChar(254)
+  /// Normalized E.164 login identity.
+  phone String @unique
+  countryCode String
+  number String
+  passwordHash String
+  role Role @default(CUSTOMER)
+  isVerified Boolean @default(false)
+  sessionVersion Int @default(0)
+  deletedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  tokens RefreshToken[]
+  addresses Address[]
+  orders Order[]
+  wishlist Wishlist[]
+  cart Cart?
+}
+model OtpToken {
+  id Int @id @default(autoincrement())
+  email String @db.VarChar(254)
+  purpose String
+  hash String
+  attempts Int @default(0)
+  lastSentAt DateTime
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// Only one current challenge per action.
+  @@unique([email,purpose])
+  /// Expiry checks per mailbox.
+  @@index([email,expiresAt])
+}
+model RefreshToken {
+  id Int @id @default(autoincrement())
+  /// Resolve an opaque JWT fingerprint.
+  hash String @unique
+  userId Int
+  user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// Revoke all sessions for account recovery.
+  @@index([userId])
+}
+model RateLimit {
+  key String @id
+  count Int @default(0)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// Expired bucket cleanup.
+  @@index([expiresAt])
+}
+model Province {
+  id Int @id
+  /// Canonical reference name.
+  name String @unique
+  districts District[]
+  addresses Address[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+model District {
+  id Int @id
+  provinceId Int
+  name String
+  province Province @relation(fields:[provinceId],references:[id])
+  municipalities Municipality[]
+  addresses Address[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// Cascade lookup.
+  @@index([provinceId])
+  /// District names are unique within a province.
+  @@unique([provinceId,name])
+}
+model Municipality {
+  id Int @id
+  districtId Int
+  name String
+  municipalityType MunicipalityType
+  wardCount Int
+  district District @relation(fields:[districtId],references:[id])
+  addresses Address[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// Cascade lookup.
+  @@index([districtId])
+  /// Alphabetical lists scoped to district.
+  @@index([districtId,name])
+}
+model Address {
+  id Int @id @default(autoincrement())
+  userId Int
+  user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+  provinceId Int
+  districtId Int
+  municipalityId Int
+  province Province @relation(fields:[provinceId],references:[id])
+  district District @relation(fields:[districtId],references:[id])
+  municipality Municipality @relation(fields:[municipalityId],references:[id])
+  ward Int
+  street String
+  landmark String?
+  fullName String
+  countryCode String
+  number String
+  phone String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// Saved addresses by account.
+  @@index([userId])
+  /// Province reference.
+  @@index([provinceId])
+  /// District reference.
+  @@index([districtId])
+  /// Municipality reference.
+  @@index([municipalityId])
+}
+model Category {
+  id Int @id @default(autoincrement())
+  name String
+  /// Stable public URL key.
+  slug String @unique
+  position Int @default(0)
+  visible Boolean @default(true)
+  products Product[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+model Product {
+  id Int @id @default(autoincrement())
+  name String
+  /// Canonical product URL.
+  slug String @unique
+  description String @db.Text
+  seoTitle String?
+  seoDescription String?
+  categoryId Int
+  category Category @relation(fields:[categoryId],references:[id])
+  status ProductStatus @default(DRAFT)
+  option1Name String @default("Color")
+  option2Name String @default("Size")
+  images ProductImage[]
+  variants Variant[]
+  drops DropProduct[]
+  wishlist Wishlist[]
+  deletedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// Category tabs sorted by arrival.
+  @@index([categoryId,status,createdAt])
+  /// Global newest products.
+  @@index([status,createdAt])
+  /// Indexed prefix suggestions.
+  @@index([name(length:80)])
+}
+model ProductImage {
+  id Int @id @default(autoincrement())
+  productId Int
+  product Product @relation(fields:[productId],references:[id],onDelete:Cascade)
+  url String
+  alt String
+  position Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// Ordered gallery.
+  @@index([productId,position])
+}
+model Variant {
+  id Int @id @default(autoincrement())
+  productId Int
+  product Product @relation(fields:[productId],references:[id])
+  color String
+  size String
+  /// Prevent duplicate physical SKUs on imports.
+  sku String @unique
+  price Int
+  stock Int
+  lowStockThreshold Int @default(3)
+  cartItems CartItem[]
+  orderItems OrderItem[]
+  movements StockMovement[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// Each option pair resolves one SKU.
+  @@unique([productId,color,size])
+  /// In-stock variants on product page.
+  @@index([productId,stock])
+}
+model Drop {
+  id Int @id @default(autoincrement())
+  name String
+  banner String?
+  description String? @db.Text
+  startsAt DateTime
+  endsAt DateTime?
+  enabled Boolean @default(false)
+  status String @default("UPCOMING")
+  products DropProduct[]
+  subscribers DropSubscriber[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// Find due launches.
+  @@index([startsAt])
+  /// Admin status filters.
+  @@index([status])
+}
+model DropProduct {
+  dropId Int
+  productId Int
+  drop Drop @relation(fields:[dropId],references:[id],onDelete:Cascade)
+  product Product @relation(fields:[productId],references:[id],onDelete:Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@id([dropId,productId])
+  /// Product launch eligibility.
+  @@index([productId])
+}
+model DropSubscriber {
+  id Int @id @default(autoincrement())
+  dropId Int
+  drop Drop @relation(fields:[dropId],references:[id],onDelete:Cascade)
+  email String @db.VarChar(254)
+  notifiedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// One notification per release per mailbox.
+  @@unique([dropId,email])
+}
+model Banner {
+  id Int @id @default(autoincrement())
+  title String
+  subtitle String?
+  image String?
+  href String @default("/#catalog")
+  position Int @default(0)
+  visible Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+model HomeSection {
+  id Int @id @default(autoincrement())
+  /// One configurable slot per content type.
+  key String @unique
+  title String
+  visible Boolean @default(true)
+  position Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+model Cart {
+  id Int @id @default(autoincrement())
+  /// One durable cart per account.
+  userId Int @unique
+  user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+  items CartItem[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+model CartItem {
+  cartId Int
+  variantId Int
+  quantity Int
+  cart Cart @relation(fields:[cartId],references:[id],onDelete:Cascade)
+  variant Variant @relation(fields:[variantId],references:[id])
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@id([cartId,variantId])
+  /// Inventory association.
+  @@index([variantId])
+}
+model Wishlist {
+  userId Int
+  productId Int
+  user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+  product Product @relation(fields:[productId],references:[id],onDelete:Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@id([userId,productId])
+  /// Product association.
+  @@index([productId])
+}
+model Order {
+  id Int @id @default(autoincrement())
+  /// Public reference.
+  number String @unique
+  userId Int?
+  user User? @relation(fields:[userId],references:[id])
+  email String @db.VarChar(254)
+  guestTokenHash String?
+  /// Deduplicate client checkout retries.
+  checkoutKey String @unique
+  provinceId Int
+  districtId Int
+  addressSnapshot Json
+  shippingMethod String
+  subtotal Int
+  shipping Int
+  discount Int @default(0)
+  total Int
+  status OrderStatus @default(PENDING_PAYMENT)
+  items OrderItem[]
+  payments Payment[]
+  events OrderEvent[]
+  movements StockMovement[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// Order queue.
+  @@index([status,createdAt])
+  /// Customer history.
+  @@index([userId,createdAt])
+  /// Regional fulfillment.
+  @@index([districtId,createdAt])
+  /// Province reporting.
+  @@index([provinceId,createdAt])
+}
+model OrderItem {
+  id Int @id @default(autoincrement())
+  orderId Int
+  order Order @relation(fields:[orderId],references:[id])
+  variantId Int
+  variant Variant @relation(fields:[variantId],references:[id])
+  name String
+  sku String
+  color String
+  size String
+  price Int
+  quantity Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// Invoice lines.
+  @@index([orderId])
+  /// Inventory audit.
+  @@index([variantId])
+}
+model OrderEvent {
+  id Int @id @default(autoincrement())
+  orderId Int
+  order Order @relation(fields:[orderId],references:[id])
+  status OrderStatus
+  note String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// Tracking timeline.
+  @@index([orderId,createdAt])
+}
+model Payment {
+  id Int @id @default(autoincrement())
+  orderId Int
+  order Order @relation(fields:[orderId],references:[id])
+  provider Provider
+  /// Unique payment attempt for gateway callbacks.
+  transactionUuid String @unique
+  amount Int
+  status String @default("PENDING")
+  refId String?
+  gatewayId String?
+  raw Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// Reconcile attempts attached to an order.
+  @@index([orderId,status])
+}
+model StockMovement {
+  id Int @id @default(autoincrement())
+  variantId Int
+  variant Variant @relation(fields:[variantId],references:[id])
+  orderId Int?
+  order Order? @relation(fields:[orderId],references:[id])
+  delta Int
+  reason String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// Per-SKU ledger.
+  @@index([variantId,createdAt])
+  /// Trace fulfillment debits and refunds.
+  @@index([orderId])
+}
+model UploadLog {
+  id Int @id @default(autoincrement())
+  filename String
+  imported Int
+  rejected Int
+  details Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+model MailJob {
+  id Int @id @default(autoincrement())
+  /// Deduplicate transactional mail per event.
+  key String @unique
+  email String @db.VarChar(254)
+  subject String
+  text String @db.Text
+  sentAt DateTime?
+  nextAttemptAt DateTime @default(now())
+  attempts Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// Queue polling and retry backoff.
+  @@index([sentAt,nextAttemptAt])
+}

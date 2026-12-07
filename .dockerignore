@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+.git
+.next
+.local
+node_modules
+glitch-bootstrap
+public/uploads
+logs
+coverage
+npm-debug.log*
+*.pem

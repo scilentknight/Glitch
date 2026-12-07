@@ -1,0 +1,9 @@
+node_modules
+.next
+.local
+glitch-bootstrap
+prisma/data
+prisma/migrations
+docs/openapi.json
+package-lock.json
+public

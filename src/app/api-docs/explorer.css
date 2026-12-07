@@ -1,0 +1,16 @@
+.glitch-docs{max-width:90rem;margin:auto;padding:clamp(1rem,4vw,4rem);color:#e6e6e6;background:#000;min-height:75vh}
+.glitch-docs>header{border-left:3px solid #00ff88;padding-left:1rem;margin:1.5rem 0 2.5rem}
+.glitch-docs>header span,.glitch-docs>header a{color:#00ff88}
+.glitch-docs>header h1{font-size:clamp(2rem,4vw,4rem);margin:.4em 0}
+.glitch-docs .swagger-ui,.glitch-docs .swagger-ui :where(p,label,th,td,button,select,input,textarea,code,.model){font-family:var(--font-body),system-ui,sans-serif}
+.glitch-explorer{color-scheme:dark;min-width:0;overflow-wrap:anywhere}
+.glitch-explorer .swagger-ui :is(.info .title,.info p,.info li,.scheme-container label,.opblock-tag,.opblock-tag small,.opblock .opblock-summary-path,.opblock .opblock-summary-description,.opblock-description-wrapper p,.parameter__name,.parameter__type,.parameter__in,.response-col_status,.response-col_description,.responses-inner h4,.responses-inner h5,table thead tr th,.tab li,.btn,.model,.model-title,.model-box,.prop-type,.markdown,.renderedMarkdown,.auth-container h4,.dialog-ux h3,.dialog-ux label,.opblock .opblock-section-header h4){color:#e6e6e6}
+.glitch-explorer .swagger-ui :is(.scheme-container,.opblock .opblock-section-header,.model-box,.dialog-ux .modal-ux,input,textarea,select){background-color:#1c1c1c;color:#e6e6e6}
+.glitch-explorer .swagger-ui .opblock .opblock-summary-method,.glitch-explorer .swagger-ui .btn.execute{background:#00ff88;color:#000}
+.glitch-explorer .swagger-ui svg{fill:#e6e6e6}
+.glitch-explorer .swagger-ui a{color:#00ff88}
+.glitch-explorer .swagger-ui .opblock-summary{flex-wrap:wrap}
+.glitch-explorer .swagger-ui .opblock-summary-control{min-width:0}
+.glitch-explorer .swagger-ui pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.glitch-explorer .swagger-ui .responses-wrapper,.glitch-explorer .swagger-ui .parameters-container{overflow-x:auto}
+.glitch-explorer .swagger-ui .wrapper{padding:0}
