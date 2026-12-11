@@ -2,6 +2,7 @@ import { getHome } from "@/lib/catalog";
 import { Drops, Hero } from "@/components/store/Campaign";
 import Collections from "@/components/store/Collections";
 import CatalogSection from "@/components/store/CatalogSection";
+import ProductSections from "@/components/store/ProductSections";
 import { calendarParams } from "@/components/store/format";
 
 export const metadata = { alternates: { canonical: "/" } };
@@ -20,6 +21,7 @@ export default async function HomePage({ searchParams }) {
         hasCatalog={hasCatalog}
         hasDrops={home.sections.some((s) => s.key === "drops")}
       />
+      {home.productSections.length > 0 && <ProductSections sections={home.productSections} />}
       {home.sections.map((s) =>
         s.key === "collections" ? (
           <Collections

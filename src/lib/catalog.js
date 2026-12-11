@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prisma } from "./prisma.js";
 import { editorialImage, dropStatus } from "../components/store/format.js";
 import { descendantIds, flattenTree, reachable } from "./tree.js";
+import { SECTION_ATTRIBUTE, sectionTitle } from "./sections.js";
 
 const category = { select: { id: true, name: true, slug: true } };
 const select = {
@@ -403,9 +404,49 @@ async function heroDrops() {
   );
   return results.filter(Boolean).map((d) => readyDrop(d, +now));
 }
+/** Homepage sections: values of the "Product Section" attribute that hold at least one
+ * listable product with a variant. One query loads every section and its products. */
+const sectionLimit = 12;
+async function productSections() {
+  const listed = await listedWhere();
+  const attribute = await prisma.attribute.findFirst({
+    where: { name: SECTION_ATTRIBUTE },
+    select: {
+      values: {
+        orderBy: [{ position: "asc" }, { id: "asc" }],
+        select: {
+          id: true,
+          value: true,
+          sections: {
+            where: { product: { ...listed, variants: { some: {} } } },
+            orderBy: [{ createdAt: "desc" }, { productId: "desc" }],
+            take: sectionLimit,
+            select: { product: { select } },
+          },
+        },
+      },
+    },
+  });
+  return (attribute?.values || [])
+    .map((v) => ({
+      id: v.id,
+      key: `section-${v.id}`,
+      value: v.value,
+      title: sectionTitle(v.value),
+      // The composite primary key already prevents duplicates; the Map is a cheap guarantee.
+      products: [...new Map(v.sections.map(({ product }) => [product.id, product])).values()].map(
+        (p) => ({
+          ...normalizeProduct(p),
+          displayPrice: Math.min(...p.variants.map((x) => x.price)),
+        }),
+      ),
+    }))
+    .filter((section) => section.products.length > 0);
+}
+
 const homeData = unstable_cache(
   async () => {
-    const [categories, banners, sections, { products, total }] = await Promise.all([
+    const [categories, banners, sections, { products, total }, productGroups] = await Promise.all([
       getCategories(),
       prisma.banner.findMany({
         where: { visible: true },
@@ -419,8 +460,10 @@ const homeData = unstable_cache(
         select: { key: true, title: true },
       }),
       listProducts({}),
+      productSections(),
     ]);
     return {
+      productSections: productGroups,
       categories,
       banners: banners.map((b) => ({ ...b, image: editorialImage(b.image) })),
       sections,
@@ -428,7 +471,7 @@ const homeData = unstable_cache(
       total,
     };
   },
-  ["home-v2"],
+  ["home-v3"],
   { revalidate: 60, tags: ["catalog"] },
 );
 /** Compute temporal status outside the content cache. @returns {Promise<object>} */

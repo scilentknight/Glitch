@@ -173,6 +173,8 @@ export const listQuery = z
     status: z.string().max(40).optional(),
     categoryId: queryInt.optional(),
     attributeId: queryInt.optional(),
+    /** Products placed in this homepage section (a "Product Section" value). */
+    sectionId: queryInt.optional(),
     provinceId: queryInt.optional(),
     districtId: queryInt.optional(),
     userId: queryInt.optional(),

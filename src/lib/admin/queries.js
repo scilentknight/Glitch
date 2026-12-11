@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { descendantIds, flattenTree } from "@/lib/tree";
+import { SECTION_ATTRIBUTE } from "@/lib/sections";
 import { HttpError, parse } from "@/lib/api";
 import { listQuery, chartQuery, dropStatus, statusList } from "./policies.js";
 
@@ -143,6 +144,7 @@ export async function listAdmin(resource, params) {
         deletedAt: null,
         ...(p.categoryId ? { categoryId: { in: await branch(p.categoryId) } } : {}),
         ...status(p.status, ["ACTIVE", "DRAFT", "ARCHIVED"]),
+        ...(p.sectionId ? { sections: { some: { valueId: p.sectionId } } } : {}),
         ...(q
           ? {
               OR: [
@@ -157,6 +159,10 @@ export async function listAdmin(resource, params) {
       select = {
         ...productBase,
         images: { orderBy: { position: "asc" }, take: 1, select: { url: true, alt: true } },
+        sections: {
+          orderBy: [{ value: { position: "asc" } }, { valueId: "asc" }],
+          select: { value: { select: { id: true, value: true } } },
+        },
         _count: { select: { variants: true } },
       };
       sorts = ["name", "status", "createdAt", "updatedAt"];
@@ -480,6 +486,8 @@ export async function categoryRows() {
 /** Attribute types with their ordered values, for the variant builder. */
 export function attributeCatalog() {
   return prisma.attribute.findMany({
+    // Homepage placement is managed from the product list, not as a variant option.
+    where: { name: { not: SECTION_ATTRIBUTE } },
     orderBy: [{ position: "asc" }, { id: "asc" }],
     select: {
       id: true,
