@@ -203,6 +203,7 @@ model Product {
   option2Name String @default("Size")
   images ProductImage[]
   variants Variant[]
+  sections ProductSection[]
   drops DropProduct[]
   wishlist Wishlist[]
   deletedAt DateTime?
@@ -244,12 +245,25 @@ model AttributeValue {
   value String @db.VarChar(100)
   position Int @default(0)
   options VariantOption[]
+  sections ProductSection[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   /// A value appears once per attribute.
   @@unique([attributeId,value])
   /// Ordered value lists.
   @@index([attributeId,position])
+}
+/// Homepage placement: a product shown in a value of the "Product Section" attribute.
+model ProductSection {
+  productId Int
+  valueId Int
+  product Product @relation(fields:[productId],references:[id],onDelete:Cascade)
+  value AttributeValue @relation(fields:[valueId],references:[id],onDelete:Cascade)
+  createdAt DateTime @default(now())
+  /// A product appears at most once per section.
+  @@id([productId,valueId])
+  /// Newest placements first within a section.
+  @@index([valueId,createdAt])
 }
 /// One chosen value per attribute for a variant.
 model VariantOption {

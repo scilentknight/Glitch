@@ -5,6 +5,7 @@ import { mail } from "@/lib/orders-inventory";
 import { transaction } from "@/lib/orders-payments";
 import { adminData, adminPolicy, dropStatus, statusSteps } from "./policies.js";
 import { optionKey } from "../variants.js";
+import { SECTION_ATTRIBUTE, isSectionAttribute } from "../sections.js";
 
 const conflict = (message) => new HttpError(409, message);
 const unavailable = () => new HttpError(405, "This resource is read-only");
@@ -47,13 +48,23 @@ async function resolveOptions(tx, variants) {
   const valueIds = [...new Set(variants.flatMap((v) => v.options.map((o) => o.valueId)))];
   const values = await tx.attributeValue.findMany({
     where: { id: { in: valueIds } },
-    select: { id: true, value: true, attributeId: true, attribute: { select: { position: true } } },
+    select: {
+      id: true,
+      value: true,
+      attributeId: true,
+      attribute: { select: { position: true, name: true } },
+    },
   });
   const byId = new Map(values.map((v) => [v.id, v]));
   const keys = new Set();
   return variants.map((v, index) => {
     for (const o of v.options) {
       const value = byId.get(o.valueId);
+      if (value && isSectionAttribute(value.attribute.name))
+        throw invalid(
+          `variants.${index}.options`,
+          `Variant ${index + 1}: “${SECTION_ATTRIBUTE}” places products on the homepage and cannot be a variant option.`,
+        );
       if (!value || value.attributeId !== o.attributeId)
         throw invalid(
           `variants.${index}.options`,
@@ -228,6 +239,18 @@ async function saveAttribute(tx, id, v) {
     throw invalid("name", `An attribute named “${v.name}” already exists`);
   if (!id) return tx.attribute.create({ data: v, select: { id: true } });
   const before = await tx.attribute.findUniqueOrThrow({ where: { id } });
+  if (isSectionAttribute(before.name) !== isSectionAttribute(v.name)) {
+    const busy = isSectionAttribute(before.name)
+      ? await tx.productSection.count({ where: { value: { attributeId: id } } })
+      : await tx.variantOption.count({ where: { attributeId: id } });
+    if (busy)
+      throw invalid(
+        "name",
+        isSectionAttribute(before.name)
+          ? "Products are placed in these homepage sections; remove them before renaming."
+          : `This attribute is used by variants, so it cannot become “${SECTION_ATTRIBUTE}”.`,
+      );
+  }
   await tx.attribute.update({ where: { id }, data: v });
   if (before.position !== v.position) await retitle(tx, {});
   return { id };
@@ -424,6 +447,11 @@ export async function removeAdmin(resource, id) {
         throw conflict("Move this category's products first, or hide the category.");
     }
     if (resource === "attributes") {
+      const placed = await prisma.productSection.count({ where: { value: { attributeId: id } } });
+      if (placed)
+        throw conflict(
+          `${placed} homepage placement(s) use this attribute. Remove those products from their sections first.`,
+        );
       const used = await prisma.variantOption.count({ where: { attributeId: id } });
       if (used)
         throw conflict(
@@ -431,6 +459,11 @@ export async function removeAdmin(resource, id) {
         );
     }
     if (resource === "attributeValues") {
+      const placed = await prisma.productSection.count({ where: { valueId: id } });
+      if (placed)
+        throw conflict(
+          `${placed} product(s) are placed in this homepage section. Remove them from the section first.`,
+        );
       const used = await prisma.variantOption.count({ where: { valueId: id } });
       if (used)
         throw conflict(

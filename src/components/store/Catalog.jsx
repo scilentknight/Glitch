@@ -66,7 +66,7 @@ function resultsFor(query) {
   return result;
 }
 
-function ProductTile({ product: p, index, onAdd, query }) {
+export function ProductTile({ product: p, index, onAdd, query = {} }) {
   const photo = p.images[0];
   const available = p.variants.some((v) => v.stock > 0);
   const options = new URLSearchParams();

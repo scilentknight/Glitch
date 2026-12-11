@@ -4,6 +4,7 @@ import { directory, human, money, date, moment, tableUrl } from "@/lib/admin/dir
 import { Action, Badge } from "./Panel";
 import RegionFilter from "./RegionFilter";
 import { variantLabel } from "@/lib/variants";
+import { BulkToolbar, RowCheck, SelectAll, SelectionScope } from "./ProductSelection";
 
 const stack = (a, b) => (
   <div className="ops-cell">
@@ -31,6 +32,22 @@ function columns(resource, level) {
         ],
         ["Product", "name", (r) => stack(r.name, r.code || r.slug)],
         ["Category", "", (r) => r.category.name],
+        [
+          "Sections",
+          "",
+          (r) =>
+            r.sections?.length ? (
+              <div className="ops-chips ops-chips-tight">
+                {r.sections.map((s) => (
+                  <span className="ops-chip" key={s.value.id}>
+                    {s.value.value}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <span className="ops-weak">—</span>
+            ),
+        ],
         ["Variants", "", (r) => r._count.variants],
         ["Status", "status", (r) => <Badge value={r.status} />],
       ];
@@ -179,7 +196,8 @@ export function AdminTable({ resource, data, params, options }) {
     resource === "delivery" && level === "municipalities" ? [...def.sorts, "wardCount"] : def.sorts;
   const pages = Math.max(1, Math.ceil(data.total / data.pageSize)),
     href = (o) => tableUrl(resource, params, o);
-  return (
+  const bulk = resource === "products";
+  const card = (
     <section className="ops-card">
       <div className="ops-cardhead">
         <div>
@@ -247,6 +265,15 @@ export function AdminTable({ resource, data, params, options }) {
             }
           />
         )}
+        {bulk && options.sections?.values.length > 0 && (
+          <Select
+            name="sectionId"
+            label="Homepage section"
+            all="Any section"
+            value={params.sectionId}
+            options={options.sections.values.map((v) => [v.id, v.value])}
+          />
+        )}
         {["products", "inventory"].includes(resource) && (
           <Select
             name="categoryId"
@@ -304,12 +331,18 @@ export function AdminTable({ resource, data, params, options }) {
         <Link className="ops-link" href={`/admin/${resource}`}>
           Reset
         </Link>
+        {bulk && <BulkToolbar />}
       </form>
       {data.rows.length ? (
         <div className="ops-scroll" tabIndex={0} role="region" aria-label={`${def.name} results`}>
           <table>
             <thead>
               <tr>
+                {bulk && (
+                  <th className="ops-select-cell">
+                    <SelectAll />
+                  </th>
+                )}
                 {cols.map(([label, key]) => (
                   <th
                     key={label}
@@ -338,6 +371,11 @@ export function AdminTable({ resource, data, params, options }) {
             <tbody>
               {data.rows.map((r) => (
                 <tr key={r.id}>
+                  {bulk && (
+                    <td className="ops-select-cell" data-label="Select">
+                      <RowCheck id={r.id} name={r.name} />
+                    </td>
+                  )}
                   {cols.map(([label, , cell]) => (
                     <td key={label} data-label={label}>
                       {cell(r)}
@@ -382,5 +420,16 @@ export function AdminTable({ resource, data, params, options }) {
         </div>
       </footer>
     </section>
+  );
+  return bulk ? (
+    <SelectionScope
+      key={data.rows.map((r) => r.id).join("-")}
+      ids={data.rows.map((r) => r.id)}
+      sections={options.sections}
+    >
+      {card}
+    </SelectionScope>
+  ) : (
+    card
   );
 }

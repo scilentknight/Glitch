@@ -42,6 +42,20 @@ describe("variant options", () => {
     expect(next.map((v) => v.sku)).toEqual(["KEEP", "NEW"]);
     expect(next[0]).toBe(kept);
   });
+  it("carries variants over when an attribute is added", () => {
+    const old = { key: "v-1", sku: "BLK-L", options: [{ attributeId: 1, valueId: 1 }] };
+    const next = mergeVariants(
+      combinations([
+        { attributeId: 1, valueIds: [1] },
+        { attributeId: 3, valueIds: [7, 8] },
+      ]),
+      [old],
+      () => ({ key: "new", sku: "NEW" }),
+    );
+    expect(next.map((v) => v.sku)).toEqual(["BLK-L", "NEW"]);
+    expect(next[0].key).toBe("v-1");
+    expect(next[0].options).toHaveLength(2);
+  });
   it("labels combinations by attribute position from arrays or maps", () => {
     const attrs = [
       { id: 1, position: 1, values: [{ id: 4, value: "L" }] },

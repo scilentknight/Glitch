@@ -8,6 +8,7 @@ import { AdminTable } from "@/components/admin/Table";
 import { Action, Heading, Notice } from "@/components/admin/Panel";
 import { LazyExcel } from "@/components/admin/LazyTools";
 import CategoryTree from "@/components/admin/CategoryTree";
+import { sectionCatalog } from "@/lib/admin/sections";
 
 export default async function ResourcePage({ params, searchParams }) {
   await adminPageUser();
@@ -33,7 +34,7 @@ export default async function ResourcePage({ params, searchParams }) {
     );
   }
   try {
-    const [page, categories, provinces, districts] = await Promise.all([
+    const [page, categories, provinces, districts, sections] = await Promise.all([
       listAdmin(resource, { dir: def.asc ? "asc" : "desc", ...query }),
       ["products", "inventory"].includes(resource) ? categoryRows() : [],
       region
@@ -45,9 +46,19 @@ export default async function ResourcePage({ params, searchParams }) {
             orderBy: { name: "asc" },
           })
         : null,
+      resource === "products" ? sectionCatalog() : null,
     ]);
     data = page;
-    options = { categories, provinces, districts };
+    options = {
+      categories,
+      provinces,
+      districts,
+      sections: sections && {
+        id: sections.id,
+        name: sections.name,
+        values: sections.values.map(({ _count, ...v }) => ({ ...v, products: _count.sections })),
+      },
+    };
   } catch (e) {
     if (e.status !== 422 && e.name !== "ZodError") throw e;
   }
