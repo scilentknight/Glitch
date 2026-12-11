@@ -1,0 +1,8 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "glitch-dev", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 3000 },
+    { "name": "glitch-mail", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev:mail"], "port": 8025 },
+    { "name": "glitch-worker", "runtimeExecutable": "npm", "runtimeArgs": ["run", "worker"], "port": 0 }
+  ]
+}

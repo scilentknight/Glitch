@@ -81,6 +81,11 @@ export default function AuthPanel({ mode, prefill = {}, onClose, onMode }) {
       }
       await syncBag();
       notify(path === "register" ? "Welcome to GLITCH." : path === "reset" ? "Password updated." : "Signed in.");
+      const next = typeof prefill.next === "string" && /^\/(?![/\\])/.test(prefill.next) ? prefill.next : null;
+      if (next) {
+        window.location.assign(next);
+        return;
+      }
       onClose();
     } catch (error) {
       if (error.status === 422 || error.errors) fail(error);

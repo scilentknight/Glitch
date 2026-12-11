@@ -11,6 +11,11 @@ import s from "./commerce.module.css";
  * Global commerce mount: bag sync, auth/cart drawers, and toast notices.
  * Store chrome opens panels via `glitch:auth` and `glitch:cart` events.
  */
+/** Only same-site relative paths are allowed as post-sign-in destinations. */
+function safeNext(value) {
+  return typeof value === "string" && /^\/(?![/\\])/.test(value) ? value : null;
+}
+
 export default function CommerceShell() {
   const pathname = usePathname();
   const hidden = pathname?.startsWith("/admin") || pathname?.startsWith("/api-docs");
@@ -32,6 +37,17 @@ export default function CommerceShell() {
     window.addEventListener("glitch:auth", onAuth);
     window.addEventListener("glitch:cart", onCart);
     window.addEventListener("glitch:notice", onNotice);
+    // Middleware redirects protected pages to `/?auth=login&next=/admin`.
+    const params = new URLSearchParams(window.location.search);
+    const requested = params.get("auth");
+    if (requested === "login" || requested === "register") {
+      const next = safeNext(params.get("next"));
+      setAuth({ mode: requested, prefill: next ? { next } : {} });
+      params.delete("auth");
+      params.delete("next");
+      const query = params.toString();
+      window.history.replaceState(window.history.state, "", window.location.pathname + (query ? `?${query}` : "") + window.location.hash);
+    }
     return () => {
       window.removeEventListener("storage", onStorage);
       window.removeEventListener("glitch:auth", onAuth);
