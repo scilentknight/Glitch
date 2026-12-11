@@ -9,6 +9,7 @@ import { Overlay } from "./Controls";
 import { money, notify } from "./client";
 import { changeLine, setPromo, subtotalOf, useBag } from "./bag";
 import s from "./commerce.module.css";
+import { variantLabel } from "@/lib/variants";
 
 /** Sliding bag drawer with quantity edits and checkout entry. @param {{onClose:Function}} props */
 export default function CartDrawer({ onClose }) {
@@ -70,7 +71,7 @@ export default function CartDrawer({ onClose }) {
               </Link>
             </p>
             <small className={s.muted}>
-              {line.color} / {line.size}
+              {variantLabel(line)}
             </small>
             <p className={s.price}>{money(line.price)}</p>
             <div className={s.stepper}>

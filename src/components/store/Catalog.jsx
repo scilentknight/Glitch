@@ -25,6 +25,7 @@ import { VariantSelector, WishButton, WishlistScope } from "./ProductControls";
 const keys = [
   "q",
   "category",
+  "opt",
   "color",
   "size",
   "minPrice",
@@ -69,10 +70,12 @@ function ProductTile({ product: p, index, onAdd, query }) {
   const photo = p.images[0];
   const available = p.variants.some((v) => v.stock > 0);
   const options = new URLSearchParams();
-  if (query.color) options.set("color", query.color);
-  if (query.size) options.set("size", query.size);
+  for (const k of ["opt", "color", "size"]) if (query[k]) options.set(k, query[k]);
   const href = `/products/${encodeURIComponent(p.slug)}${options.size ? `?${options}` : ""}`;
-  const colors = new Set(p.variants.map((v) => v.color)).size;
+  // Summarize the most shopper-relevant attribute, e.g. "4 colors" or "3 sizes".
+  const lead = p.attributes?.find((a) => /^colou?r$/i.test(a.name)) || p.attributes?.[0];
+  const count = lead ? lead.values.length : p.variants.length;
+  const noun = lead ? lead.name.toLowerCase() : "variant";
   return (
     <article className="product-card">
       <div className="product-art">
@@ -108,7 +111,7 @@ function ProductTile({ product: p, index, onAdd, query }) {
         <div>
           <strong>{rupees(p.displayPrice ?? Math.min(...p.variants.map((v) => v.price)))}</strong>
           <small>
-            {colors} {colors === 1 ? "color" : "colors"}
+            {count} {count === 1 || noun.endsWith("s") ? noun : `${noun}s`}
           </small>
         </div>
       </div>
@@ -116,9 +119,30 @@ function ProductTile({ product: p, index, onAdd, query }) {
   );
 }
 
+/** Value IDs in the `opt` query parameter. */
+const optIds = (opt) =>
+  String(opt || "")
+    .split(",")
+    .filter(Boolean)
+    .map(Number);
+/** "Size L" style labels for applied option filters. */
+function optionLabels(facets, opt) {
+  const ids = new Set(optIds(opt));
+  return facets.attributes.flatMap((a) =>
+    a.values.filter((v) => ids.has(v.id)).map((v) => ({ id: v.id, label: `${a.name} ${v.value}` })),
+  );
+}
+
 function FilterForm({ query, facets, onApply, onReset }) {
+  const chosen = new Set(optIds(query.opt));
   const [values, set] = useState({
     ...query,
+    ...Object.fromEntries(
+      facets.attributes.map((a) => [
+        `a${a.id}`,
+        String(a.values.find((v) => chosen.has(v.id))?.id || ""),
+      ]),
+    ),
     minPrice: query.minPrice !== undefined ? String(+query.minPrice / 100) : "",
     maxPrice: query.maxPrice !== undefined ? String(+query.maxPrice / 100) : "",
   });
@@ -134,9 +158,14 @@ function FilterForm({ query, facets, onApply, onReset }) {
       setError("Maximum price must be greater than or equal to minimum price.");
       return;
     }
+    const opt = facets.attributes
+      .map((a) => values[`a${a.id}`])
+      .filter(Boolean)
+      .join(",");
     onApply({
-      color: values.color,
-      size: values.size,
+      opt: opt || undefined,
+      color: undefined,
+      size: undefined,
       inStock: values.inStock,
       minPrice: min,
       maxPrice: max,
@@ -149,18 +178,16 @@ function FilterForm({ query, facets, onApply, onReset }) {
           {error}
         </p>
       )}
-      <Select label="Color" {...field("color")}>
-        <option value="">All colors</option>
-        {facets.colors.map((c) => (
-          <option key={c}>{c}</option>
-        ))}
-      </Select>
-      <Select label="Size" {...field("size")}>
-        <option value="">All sizes</option>
-        {facets.sizes.map((s) => (
-          <option key={s}>{s}</option>
-        ))}
-      </Select>
+      {facets.attributes.map((a) => (
+        <Select key={a.id} label={a.name} {...field(`a${a.id}`)}>
+          <option value="">All</option>
+          {a.values.map((v) => (
+            <option key={v.id} value={v.id}>
+              {v.value}
+            </option>
+          ))}
+        </Select>
+      ))}
       <fieldset>
         <legend>Price range (Rs.)</legend>
         <div className="range-fields">
@@ -252,10 +279,11 @@ export default function Catalog({
   }
   function navigate(changes, replace = false) {
     const next = nextQuery(changes);
-    const combined = {...next};
-    if(path==="/"){
-      const current=new URLSearchParams(location.search);
-      for(const key of ["dropStatus","dropPage"]) if(current.has(key))combined[key]=current.get(key);
+    const combined = { ...next };
+    if (path === "/") {
+      const current = new URLSearchParams(location.search);
+      for (const key of ["dropStatus", "dropPage"])
+        if (current.has(key)) combined[key] = current.get(key);
     }
     const url = catalogLink({}, combined, path);
     if (location.pathname + location.search + location.hash !== url)
@@ -275,10 +303,27 @@ export default function Catalog({
       },
     };
   }
-  const filters = Object.entries(query).filter(([k]) => !["sort", "page", "category"].includes(k));
+  const filters = Object.entries(query).filter(
+    ([k]) => !["sort", "page", "category", "opt"].includes(k),
+  );
+  const optionChips = optionLabels(facets, query.opt);
+  const filterCount = filters.length + optionChips.length;
+  // Category tabs: roots first, then the branch around the selected category.
+  const roots = categories.filter((c) => c.depth === 0);
+  const current = categories.find((c) => c.slug === query.category);
+  const lineage = new Set();
+  for (let c = current; c && !lineage.has(c.id); c = categories.find((x) => x.id === c.parentId))
+    lineage.add(c.id);
+  const branchParent = current
+    ? current.childCount
+      ? current
+      : categories.find((c) => c.id === current.parentId)
+    : null;
+  const branch = branchParent ? categories.filter((c) => c.parentId === branchParent.id) : [];
   const pages = Math.ceil(data.total / data.pageSize),
     page = Number(query.page || 1);
-  const Heading = path === "/shop" ? "h1" : "h2";
+  const Heading =
+    path === "/shop" && !categories.some((c) => c.slug === initialQuery.category) ? "h1" : "h2";
   function reset() {
     const next = {};
     for (const k of keys) next[k] = undefined;
@@ -314,11 +359,13 @@ export default function Catalog({
             >
               All items
             </a>
-            {categories.map((c) => (
+            {roots.map((c) => (
               <a
                 key={c.id}
                 {...anchor({ category: c.slug })}
-                aria-current={query.category === c.slug ? "true" : undefined}
+                aria-current={
+                  query.category === c.slug ? "true" : lineage.has(c.id) ? "page" : undefined
+                }
               >
                 {c.name}
               </a>
@@ -339,13 +386,53 @@ export default function Catalog({
               <ChevronDown size={13} />
             </div>
             <button className="filter-button" onClick={() => setSheet(true)}>
-              <SlidersHorizontal size={16} /> Filters{" "}
-              {filters.length > 0 && <b>{filters.length}</b>}
+              <SlidersHorizontal size={16} /> Filters {filterCount > 0 && <b>{filterCount}</b>}
             </button>
           </div>
         </div>
-        {filters.length > 0 && (
+        {branch.length > 0 && (
+          <nav
+            className="category-tabs chip-row subcategory-tabs"
+            aria-label={`${branchParent.name} subcategories`}
+          >
+            <a
+              {...anchor({ category: branchParent.slug })}
+              aria-current={query.category === branchParent.slug ? "true" : undefined}
+            >
+              All {branchParent.name}
+            </a>
+            {branch.map((c) => (
+              <a
+                key={c.id}
+                {...anchor({ category: c.slug })}
+                aria-current={
+                  query.category === c.slug ? "true" : lineage.has(c.id) ? "page" : undefined
+                }
+              >
+                {c.name}
+                {c.childCount > 0 && <ChevronRight size={12} aria-hidden="true" />}
+              </a>
+            ))}
+          </nav>
+        )}
+        {filterCount > 0 && (
           <div className="applied-filters">
+            {optionChips.map((o) => (
+              <button
+                key={`opt-${o.id}`}
+                onClick={() =>
+                  navigate({
+                    opt:
+                      optIds(query.opt)
+                        .filter((id) => id !== o.id)
+                        .join(",") || undefined,
+                  })
+                }
+              >
+                {o.label}
+                <X size={13} />
+              </button>
+            ))}
             {filters.map(([k, v]) => (
               <button key={k} onClick={() => navigate({ [k]: undefined })}>
                 {
@@ -441,6 +528,7 @@ export default function Catalog({
               onReset={() => {
                 setSheet(false);
                 navigate({
+                  opt: undefined,
                   color: undefined,
                   size: undefined,
                   inStock: undefined,
@@ -453,12 +541,7 @@ export default function Catalog({
         )}
         {quick && (
           <Modal title={quick.name} open onClose={() => setQuick(null)}>
-            <VariantSelector
-              product={quick}
-              preferredColor={query.color}
-              preferredSize={query.size}
-              onAdded={() => setQuick(null)}
-            />
+            <VariantSelector product={quick} preferred={query} onAdded={() => setQuick(null)} />
             <Link
               className="text-button"
               href={`/products/${quick.slug}`}

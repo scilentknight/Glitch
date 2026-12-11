@@ -34,14 +34,26 @@ export const statusSteps = {
   CANCELLED: [],
   REFUNDED: [],
 };
+const gallery = z.array(z.object({ url: local, alt: short })).max(12);
+const code = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .max(32)
+  .regex(/^(?:[A-Z0-9]+(?:-[A-Z0-9]+)*)?$/, "Use letters, digits and single hyphens")
+  .nullish();
 export const variantSchema = z.object({
   id: id.optional(),
   sku: short,
-  color: short,
-  size: short,
   price: id,
   stock: int,
   lowStockThreshold: int.default(3),
+  options: z
+    .array(z.object({ attributeId: id, valueId: id }))
+    .min(1)
+    .max(8),
+  image,
+  images: gallery.default([]),
   updatedAt: time.optional(),
 });
 const schemas = {
@@ -51,15 +63,32 @@ const schemas = {
     categoryId: id,
     description: z.string().trim().min(1).max(16000),
     status: z.enum(["ACTIVE", "DRAFT", "ARCHIVED"]),
-    option1Name: short.default("Color"),
-    option2Name: short.default("Size"),
     seoTitle: optional,
     seoDescription: optional,
     updatedAt: time.optional(),
-    images: z.array(z.object({ url: local, alt: short })).max(12),
-    variants: z.array(variantSchema).min(1).max(120),
+    images: gallery,
+    variants: z.array(variantSchema).min(1).max(250),
   }),
-  categories: z.object({ name: short, slug, position: int, visible: z.boolean() }),
+  categories: z.object({
+    name: short,
+    slug,
+    code,
+    description: z.string().trim().max(8000).nullish(),
+    image,
+    banner: image,
+    parentId: id.nullish(),
+    position: int,
+    visible: z.boolean(),
+  }),
+  attributes: z.object({
+    name: z.string().trim().min(1).max(100),
+    position: int,
+  }),
+  attributeValues: z.object({
+    attributeId: id,
+    value: z.string().trim().min(1).max(100),
+    position: int,
+  }),
   banners: z.object({
     title: short,
     subtitle: optional,
@@ -120,6 +149,8 @@ export function adminData(resource, input) {
 export const resources = [
   "products",
   "categories",
+  "attributes",
+  "attributeValues",
   "inventory",
   "movements",
   "orders",
@@ -141,6 +172,7 @@ export const listQuery = z
     dir: z.enum(["asc", "desc"]).default("desc"),
     status: z.string().max(40).optional(),
     categoryId: queryInt.optional(),
+    attributeId: queryInt.optional(),
     provinceId: queryInt.optional(),
     districtId: queryInt.optional(),
     userId: queryInt.optional(),

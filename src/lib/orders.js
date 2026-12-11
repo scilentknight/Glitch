@@ -9,6 +9,7 @@ import { HttpError, json, parse, validation } from "@/lib/api";
 import { clientIp, rateLimit } from "@/lib/rateLimit";
 import { formValidation, capitalizeName, normalizeEmail } from "@/lib/validation/formValidation";
 import { quote } from "./pricing.js";
+import { variantLabel } from "./variants.js";
 import { checkoutCapability, guestDigest, matchesGuest } from "./orders-guest.js";
 import { lockedInventory } from "./orders-inventory.js";
 import { ensureProvider, reconcile, startPayment, transaction } from "./orders-payments.js";
@@ -25,7 +26,7 @@ const cookieName=(number)=>`glitch_order_${number}`;
 const keySelect={id:true,number:true,userId:true,guestTokenHash:true,status:true};
 const publicSelect={
   number:true,email:true,createdAt:true,status:true,addressSnapshot:true,shippingMethod:true,subtotal:true,discount:true,shipping:true,total:true,
-  items:{select:{variantId:true,name:true,sku:true,color:true,size:true,quantity:true,price:true}},
+  items:{select:{variantId:true,name:true,sku:true,color:true,size:true,options:true,quantity:true,price:true}},
   payments:{orderBy:{id:"desc"},take:10,select:{provider:true,status:true,createdAt:true}},
   events:{orderBy:{id:"asc"},select:{status:true,note:true,createdAt:true}},
 };
@@ -103,7 +104,7 @@ export async function checkout(req) {
           (releases.length && releases.every(d=>d.startsAt>now || (d.endsAt && d.endsAt<=now))))
           throw new HttpError(409,"An item in your cart is no longer for sale.");
         if(v.available<line.quantity)throw new HttpError(409,`Not enough stock available for ${v.sku}.`);
-        return {...line,name:v.product.name,color:v.color,size:v.size,sku:v.sku,price:v.price};
+        return {...line,name:v.product.name,color:v.color,size:v.size,options:variantLabel(v),sku:v.sku,price:v.price};
       });
       return tx.order.create({data:{
         number,checkoutKey:body.checkoutKey,userId:user?.id,

@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import { env } from "../src/lib/env.js";
 import { prisma } from "../src/lib/prisma.js";
 import { readAddressBook, importAddressBook } from "./addressBook.js";
+import { optionKey } from "../src/lib/variants.js";
 
 const collection=[
   ["Outerwear","outerwear","Signal Shell","signal-shell","shell","Seam-sealed ripstop shell with an asymmetric storm flap and a stowaway hood.",649000],
@@ -21,12 +22,30 @@ async function seed(){
   await prisma.$transaction(tx=>importAddressBook(tx,data),{timeout:120000});
   console.log("Address book verified:",Object.fromEntries(Object.entries(data).map(([k,v])=>[k,v.length])));
   await prisma.$transaction(async tx=>{
+    // Starter attribute catalog; the admin can rename or extend it under Attributes.
+    const catalog={};
+    for(const [position,[name,values]] of [["Color",["Carbon","Moss"]],["Size",["S","M","L","XL"]]].entries()){
+      const attribute=await tx.attribute.upsert({where:{name},update:{},create:{name,position}});
+      catalog[name]={id:attribute.id,values:{}};
+      for(const [i,value] of values.entries()){
+        const v=await tx.attributeValue.upsert({where:{attributeId_value:{attributeId:attribute.id,value}},update:{},create:{attributeId:attribute.id,value,position:i}});
+        catalog[name].values[value]=v.id;
+      }
+    }
+    const option=(name,value)=>({attributeId:catalog[name].id,valueId:catalog[name].values[value]});
     for(const [position,[category,categorySlug,name,slug,asset,description,price]] of collection.entries()){
       const {id:categoryId}=await tx.category.upsert({where:{slug:categorySlug},create:{name:category,slug:categorySlug,position},update:{}});
-      await tx.product.upsert({where:{slug},update:{},create:{name,slug,description,categoryId,status:"ACTIVE",
-        images:{create:[{url:`/editorial/${asset}.webp`,alt:`${name}, front view`}]},
-        variants:{create:["Carbon","Moss"].flatMap((color,c)=>["S","M","L","XL"].map((size,i)=>({color,size,price,stock:8-i-c,sku:`GL-${asset.toUpperCase()}-${c}-${size}`})))}
-      }});
+      await tx.category.updateMany({where:{id:categoryId,code:null},data:{code:`CAT-${String(categoryId).padStart(5,"0")}`}});
+      if(!await tx.product.findUnique({where:{slug},select:{id:true}})){
+        const product=await tx.product.create({data:{name,slug,description,categoryId,status:"ACTIVE",
+          images:{create:[{url:`/editorial/${asset}.webp`,alt:`${name}, front view`}]}}});
+        await tx.product.update({where:{id:product.id},data:{code:`GLT-${String(product.id).padStart(5,"0")}`}});
+        for(const [c,color] of ["Carbon","Moss"].entries())for(const [i,size] of ["S","M","L","XL"].entries()){
+          const options=[option("Color",color),option("Size",size)];
+          await tx.variant.create({data:{productId:product.id,price,stock:8-i-c,sku:`GL-${asset.toUpperCase()}-${c}-${size}`,
+            title:`${color} / ${size}`,optionKey:optionKey(options),options:{create:options}}});
+        }
+      }
       await tx.productImage.updateMany({where:{product:{slug},url:`/editorial/${asset}.svg`},data:{url:`/editorial/${asset}.webp`}});
     }
     for(const [position,key] of ["collections","catalog","drops"].entries())await tx.homeSection.upsert({where:{key},update:{},create:{key,title:{collections:"Field collections",catalog:"New arrivals",drops:"Drop calendar"}[key],position}});

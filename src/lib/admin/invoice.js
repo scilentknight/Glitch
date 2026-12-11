@@ -1,6 +1,7 @@
 import PDFDocument from "pdfkit";
 import path from "node:path";
 import { addressLines } from "./policies.js";
+import { variantLabel } from "../variants.js";
 
 const money = (p) =>
   `NPR ${(p / 100).toLocaleString("en-NP", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -89,7 +90,7 @@ export async function makeInvoice(order) {
   };
   heading();
   for (const item of order.items) {
-    const label = `${item.name}\n${item.sku} / ${item.color} / ${item.size}`;
+    const label = `${item.name}\n${[item.sku, variantLabel(item)].filter(Boolean).join(" / ")}`;
     doc.font("Helvetica").fontSize(10);
     let height = doc.heightOfString(label, { width: 253 }) + (devanagari.test(label) ? 38 : 18);
     if (doc.y + height > 770) {

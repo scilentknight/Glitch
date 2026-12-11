@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { followOrder, money, notify, pretty, request } from "@/components/commerce/client";
 import s from "@/components/commerce/commerce.module.css";
+import { variantLabel } from "@/lib/variants";
 
 const paymentCopy = {
   paid: "Payment confirmed.",
@@ -104,7 +105,7 @@ export default function OrderClient() {
             {(order.items || []).map((item) => (
               <li key={`${item.sku}-${item.quantity}`}>
                 <span>
-                  {item.name} · {item.color}/{item.size} × {item.quantity}
+                  {item.name} · {variantLabel(item)} × {item.quantity}
                 </span>
                 <span>{money(item.price * item.quantity)}</span>
               </li>

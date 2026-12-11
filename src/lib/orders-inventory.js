@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { env } from "./env.js";
 import { HttpError } from "./api.js";
+import { reachable } from "./tree.js";
 
 const holdMs = 15 * 60 * 1000;
 
@@ -13,14 +14,23 @@ export async function lockedInventory(tx, items, exclude) {
   const ids = [...new Set(items.map((i) => i.variantId))].sort((a,b)=>a-b);
   await tx.$queryRaw`SELECT id FROM Variant WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`;
   const variants = await tx.variant.findMany({where:{id:{in:ids}},select:{
-    id:true,color:true,size:true,sku:true,price:true,stock:true,lowStockThreshold:true,
-    product:{select:{name:true,status:true,deletedAt:true,category:{select:{visible:true}},
+    id:true,title:true,color:true,size:true,sku:true,price:true,stock:true,lowStockThreshold:true,
+    product:{select:{name:true,status:true,deletedAt:true,category:{select:{id:true,visible:true,parentId:true}},
       drops:{where:{drop:{enabled:true}},select:{drop:{select:{startsAt:true,endsAt:true}}}}}},
   }});
   const held = await tx.orderItem.groupBy({by:["variantId"],where:{variantId:{in:ids},order:{
     status:"PENDING_PAYMENT",updatedAt:{gt:new Date(Date.now()-holdMs)},...(exclude ? {id:{not:exclude}} : {}),
   }},_sum:{quantity:true}});
   const holds = new Map(held.map((v)=>[v.variantId,v._sum.quantity]));
+  // A hidden ancestor hides the whole branch, so treat nested categories as hidden too.
+  if (variants.some((v)=>v.product?.category?.parentId)) {
+    const tree = await tx.category.findMany({select:{id:true,parentId:true,visible:true}});
+    const open = new Set(reachable(tree).map((c)=>c.id));
+    for (const v of variants) {
+      const c = v.product?.category;
+      if (c?.parentId && !open.has(c.id)) c.visible = false;
+    }
+  }
   return new Map(variants.map((v)=>[v.id,{...v,available:v.stock-(holds.get(v.id)||0)}]));
 }
 

@@ -4,9 +4,27 @@ import { useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Layers3, Maximize2, Minus, Plus } from "lucide-react";
 import { GlitchImage } from "@/components/ui/Brand";
 import { Modal } from "@/components/ui/Primitives";
+import { useSelectedVariant } from "./ProductControls";
+
+/** Show the selected variant's own main image and gallery when it has any, otherwise the
+ * product-level gallery. Remounting per image set returns the carousel to its first slide. */
+export default function ProductGallery({ images, name }) {
+  const variant = useSelectedVariant();
+  const own = variant
+    ? [
+        ...(variant.image
+          ? [{ url: variant.image, alt: `${name} – ${variant.title || variant.sku}` }]
+          : []),
+        ...(variant.images || []),
+      ].filter((im, i, list) => im.url && list.findIndex((x) => x.url === im.url) === i)
+    : [];
+  const shown = own.length ? own : images;
+  const label = own.length ? `${name} – ${variant.title || variant.sku}` : name;
+  return <Gallery key={shown.map((i) => i.url).join("|")} images={shown} name={label} />;
+}
 
 /** Swipe a gallery image, use the arrows/filmstrip, or open a scrollable 2x inspection view. */
-export default function ProductGallery({ images, name }) {
+function Gallery({ images, name }) {
   const [index, setIndex] = useState(0),
     [open, setOpen] = useState(false),
     [zoom, setZoom] = useState(false);

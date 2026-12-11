@@ -1,11 +1,20 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Check, Heart, ShoppingBag } from "lucide-react";
 import { Button } from "@/components/ui/Primitives";
 import { changeLine, useBag } from "@/components/commerce/bag";
 import { notify, openAuth, request } from "@/components/commerce/client";
 import { openPanel, rupees } from "./format";
+import { variantLabel } from "@/lib/variants";
 
 const Wishes = createContext(null);
 
@@ -100,38 +109,104 @@ export function WishButton({ product, withLabel = false }) {
   );
 }
 
-const unique = (values) => Array.from(new Set(values));
+/** Shares the chosen SKU between the selector and the product gallery. */
+const Selection = createContext(null);
+export function VariantScope({ children }) {
+  const [variant, setVariant] = useState(null);
+  return <Selection.Provider value={{ variant, setVariant }}>{children}</Selection.Provider>;
+}
+/** The variant currently chosen on this page, or null outside a VariantScope. */
+export function useSelectedVariant() {
+  return useContext(Selection)?.variant ?? null;
+}
 
-/** Resolve options to one concrete SKU before sending it to the shared bag. */
-export function VariantSelector({
-  product,
-  sticky = false,
-  onAdded,
-  preferredColor,
-  preferredSize,
-}) {
-  const variants = product.variants;
-  const suggested = variants.find(
-    (v) =>
-      v.stock > 0 &&
-      (!preferredColor || v.color === preferredColor) &&
-      (!preferredSize || v.size === preferredSize),
+/** Normalize to attribute lists and {attributeId: valueId} maps; legacy SKUs without options
+ * become a single "Option" choice so they stay purchasable. */
+function optionModel(product) {
+  const variants = product.variants || [];
+  if (product.attributes?.length && variants.every((v) => v.options?.length))
+    return {
+      attributes: product.attributes,
+      rows: variants.map((v) => ({
+        v,
+        map: Object.fromEntries(v.options.map((o) => [o.attributeId, o.valueId])),
+      })),
+    };
+  return {
+    attributes: [
+      {
+        id: 0,
+        name: "Option",
+        values: variants.map((v) => ({ id: v.id, value: variantLabel(v) || v.sku })),
+      },
+    ],
+    rows: variants.map((v) => ({ v, map: { 0: v.id } })),
+  };
+}
+
+/** Value IDs implied by catalog filters (?opt=1,2 or the legacy ?color= / ?size= labels). */
+function preferredValues(attributes, preferred = {}) {
+  const ids = new Set(
+    String(preferred.opt || "")
+      .split(",")
+      .filter(Boolean)
+      .map(Number),
   );
-  const first = suggested || variants.find((v) => v.stock > 0) || variants[0];
-  const [color, setColor] = useState(first?.color || "");
-  const [size, setSize] = useState(first?.size || "");
+  for (const a of attributes) {
+    const label = preferred[a.name.toLowerCase()];
+    if (typeof label !== "string") continue;
+    const hit = a.values.find((x) => x.value.toLowerCase() === label.toLowerCase());
+    if (hit) ids.add(hit.id);
+  }
+  return ids;
+}
+
+/** Resolve options to one concrete SKU before sending it to the shared bag. Only existing
+ * combinations can be selected: choosing a value moves the other choices to the closest SKU. */
+export function VariantSelector({ product, sticky = false, onAdded, preferred }) {
+  const { attributes, rows } = useMemo(() => optionModel(product), [product]);
+  const scope = useContext(Selection);
+  const [selection, setSelection] = useState(() => {
+    const want = preferredValues(attributes, preferred);
+    const fits = (r) =>
+      attributes.every((a) => {
+        const wanted = a.values.filter((x) => want.has(x.id));
+        return !wanted.length || wanted.some((x) => x.id === r.map[a.id]);
+      });
+    const first =
+      rows.find((r) => r.v.stock > 0 && fits(r)) ||
+      rows.find((r) => r.v.stock > 0) ||
+      rows.find(fits) ||
+      rows[0];
+    return first ? { ...first.map } : {};
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const colors = unique(variants.map((v) => v.color)),
-    sizes = unique(variants.map((v) => v.size));
-  const sku = variants.find((v) => v.color === color && v.size === size);
-  const row = variants.filter((v) => v.color === color);
+  const matches = (r, sel, skip) =>
+    attributes.every((a) => a.id === skip || sel[a.id] === r.map[a.id]);
+  const sku = rows.find((r) => matches(r, selection))?.v;
+  const setVariant = scope?.setVariant;
+  useEffect(() => {
+    setVariant?.(sku || null);
+  }, [sku, setVariant]);
   const addable = Boolean(sku?.stock > 0);
-  function chooseColor(value) {
-    setColor(value);
+  function choose(attributeId, valueId) {
     setError("");
-    const available = variants.filter((v) => v.color === value && v.stock > 0);
-    setSize(available.find((v) => v.size === size)?.size || available[0]?.size || "");
+    const candidates = rows.filter((r) => r.map[attributeId] === valueId);
+    if (!candidates.length) return;
+    // Keep as many current choices as possible; among equals prefer an in-stock SKU.
+    const score = (r) =>
+      attributes.filter((a) => a.id !== attributeId && selection[a.id] === r.map[a.id]).length * 2 +
+      (r.v.stock > 0 ? 1 : 0);
+    const best = candidates.reduce((x, y) => (score(y) > score(x) ? y : x));
+    setSelection({ ...best.map });
+  }
+  function state(attributeId, valueId) {
+    const withValue = rows.filter((r) => r.map[attributeId] === valueId);
+    if (!withValue.length) return "missing";
+    const exact = withValue.filter((r) => matches(r, selection, attributeId));
+    if (!exact.length) return "other";
+    return exact.some((r) => r.v.stock > 0) ? "ok" : "soldout";
   }
   async function add() {
     if (!addable || busy) return;
@@ -141,13 +216,15 @@ export function VariantSelector({
       await changeLine(sku.id, 1, {
         variantId: sku.id,
         sku: sku.sku,
-        color,
-        size,
+        title: sku.title,
+        options: variantLabel(sku),
+        color: sku.color,
+        size: sku.size,
         price: sku.price,
         stock: sku.stock,
         productName: product.name,
         slug: product.slug,
-        image: product.images[0]?.url || "",
+        image: sku.image || product.images[0]?.url || "",
       });
       onAdded?.();
       openPanel("cart");
@@ -157,12 +234,15 @@ export function VariantSelector({
       setBusy(false);
     }
   }
-  const stock = !addable
-    ? "Sold out"
-    : sku.stock <= sku.lowStockThreshold
-      ? `Only ${sku.stock} left`
-      : "In stock";
-  const label = busy ? "Adding…" : addable ? "Add to bag" : "Sold out";
+  const stock = !sku
+    ? "Unavailable"
+    : !addable
+      ? "Sold out"
+      : sku.stock <= sku.lowStockThreshold
+        ? `Only ${sku.stock} left`
+        : "In stock";
+  const label = busy ? "Adding…" : addable ? "Add to bag" : sku ? "Sold out" : "Unavailable";
+  const chosenLabel = (a) => a.values.find((x) => x.id === selection[a.id])?.value || "—";
   return (
     <div className="variant-selector">
       <div className="variant-value" aria-live="polite">
@@ -175,45 +255,40 @@ export function VariantSelector({
       <div className="sku-code">
         SKU <b>/</b> {sku?.sku || "—"}
       </div>
-      <fieldset>
-        <legend>
-          {product.option1Name} <b>/</b> {color}
-        </legend>
-        <div className="variant-options">
-          {colors.map((c) => (
-            <button
-              type="button"
-              key={c}
-              aria-pressed={color === c}
-              disabled={!variants.some((v) => v.color === c && v.stock > 0)}
-              onClick={() => chooseColor(c)}
-            >
-              {color === c && <Check size={14} />} {c}
-            </button>
-          ))}
-        </div>
-      </fieldset>
-      <fieldset>
-        <legend>
-          {product.option2Name} <b>/</b> {size}
-        </legend>
-        <div className="variant-options">
-          {sizes.map((s) => (
-            <button
-              type="button"
-              key={s}
-              aria-pressed={size === s}
-              disabled={!row.some((v) => v.size === s && v.stock > 0)}
-              onClick={() => {
-                setSize(s);
-                setError("");
-              }}
-            >
-              {s}
-            </button>
-          ))}
-        </div>
-      </fieldset>
+      {attributes.map((a) => (
+        <fieldset key={a.id}>
+          <legend>
+            {a.name} <b>/</b> {chosenLabel(a)}
+          </legend>
+          <div className="variant-options">
+            {a.values.map((x) => {
+              const st = state(a.id, x.id);
+              const pressed = selection[a.id] === x.id;
+              return (
+                <button
+                  type="button"
+                  key={x.id}
+                  aria-pressed={pressed}
+                  data-state={st}
+                  disabled={st === "missing"}
+                  title={
+                    st === "soldout"
+                      ? "Sold out in this combination"
+                      : st === "other"
+                        ? "Available with other options"
+                        : undefined
+                  }
+                  onClick={() => choose(a.id, x.id)}
+                >
+                  {pressed && <Check size={14} />} {x.value}
+                  {st === "soldout" && <span className="sr-only"> (sold out)</span>}
+                  {st === "other" && <span className="sr-only"> (changes other options)</span>}
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
+      ))}
       {error && (
         <p role="alert" className="validation-summary">
           {error}
@@ -226,9 +301,7 @@ export function VariantSelector({
       {sticky && (
         <div className="mobile-purchase">
           <div>
-            <small>
-              {color} / {size}
-            </small>
+            <small>{sku ? variantLabel(sku) : "Unavailable"}</small>
             <strong>{sku ? rupees(sku.price) : "Unavailable"}</strong>
           </div>
           <Button disabled={!addable || busy} onClick={add}>

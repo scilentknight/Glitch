@@ -340,6 +340,7 @@ function productFields(data, report) {
   }
   const skus = new Set();
   const pairs = new Set();
+  let attributeSet = null;
   data.variants.forEach((v, index) => {
     const fail = (field, message) =>
       report(["variants", index, field], `Variant ${index + 1}: ${message}`);
@@ -348,16 +349,43 @@ function productFields(data, report) {
       fail("sku", "SKU is required and cannot exceed 191 characters");
     else if (skus.has(sku)) fail("sku", "SKU must be unique");
     skus.add(sku);
-    const color = tidy(v?.color),
-      size = tidy(v?.size);
-    for (const [field, label] of Object.entries({ color, size })) {
-      if (!label || label.length > 191)
-        fail(field, `Enter a ${field} of at most 191 characters`);
+    if (v && Object.hasOwn(v, "options")) {
+      // Attribute-driven variants: one existing value per selected attribute.
+      const options = Array.isArray(v.options) ? v.options : [];
+      const attrs = options.map((o) => o?.attributeId);
+      if (
+        !options.length ||
+        options.some((o) => !posInt(o?.attributeId) || !posInt(o?.valueId))
+      )
+        fail("options", "Choose a value for every selected attribute");
+      else if (new Set(attrs).size !== attrs.length)
+        fail("options", "Use one value per attribute");
+      else {
+        const set = JSON.stringify([...attrs].sort((a, b) => a - b));
+        if (attributeSet === null) attributeSet = set;
+        else if (set !== attributeSet)
+          fail("options", "Every variant must use the same attributes");
+        const key = JSON.stringify(
+          [...options]
+            .sort((a, b) => a.attributeId - b.attributeId)
+            .map((o) => o.valueId),
+        );
+        if (pairs.has(key)) fail("options", "This combination already exists");
+        pairs.add(key);
+      }
+    } else {
+      // Spreadsheet rows still describe options as color and size labels.
+      const color = tidy(v?.color),
+        size = tidy(v?.size);
+      for (const [field, label] of Object.entries({ color, size })) {
+        if (!label || label.length > 100)
+          fail(field, `Enter a ${field} of at most 100 characters`);
+      }
+      const pair = JSON.stringify([color.toLowerCase(), size.toLowerCase()]);
+      if (color && size && pairs.has(pair))
+        fail("size", "Color and size combination must be unique");
+      pairs.add(pair);
     }
-    const pair = JSON.stringify([color.toLowerCase(), size.toLowerCase()]);
-    if (color && size && pairs.has(pair))
-      fail("size", "Color and size combination must be unique");
-    pairs.add(pair);
     if (!integer(v?.stock, 0))
       fail("stock", "Stock must be a nonnegative whole number");
     if (!posInt(v?.price))

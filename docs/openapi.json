@@ -132,11 +132,43 @@
           "sku": {
             "type": "string"
           },
+          "title": {
+            "type": "string",
+            "description": "Option combination label such as \"Black / L\""
+          },
           "color": {
-            "type": "string"
+            "type": "string",
+            "description": "Legacy label; empty for attribute-built variants"
           },
           "size": {
-            "type": "string"
+            "type": "string",
+            "description": "Legacy label; empty for attribute-built variants"
+          },
+          "image": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional variant main image"
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogImage"
+            },
+            "description": "Optional variant gallery"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributeId": {
+                  "type": "integer"
+                },
+                "valueId": {
+                  "type": "integer"
+                }
+              }
+            }
           },
           "price": {
             "type": "integer",
@@ -179,11 +211,39 @@
             "type": "string",
             "nullable": true
           },
-          "option1Name": {
-            "type": "string"
+          "code": {
+            "type": "string",
+            "nullable": true,
+            "example": "GLT-00001"
           },
-          "option2Name": {
-            "type": "string"
+          "attributes": {
+            "type": "array",
+            "description": "Attributes used by this product's variants, each with its used values in order.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "integer"
+                      },
+                      "value": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
           },
           "images": {
             "type": "array",
@@ -684,8 +744,7 @@
       "AdminVariant": {
         "type": "object",
         "required": [
-          "color",
-          "size",
+          "options",
           "sku",
           "price",
           "stock"
@@ -694,11 +753,46 @@
           "id": {
             "type": "integer"
           },
-          "color": {
-            "type": "string"
+          "options": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "attributeId",
+                "valueId"
+              ],
+              "properties": {
+                "attributeId": {
+                  "type": "integer"
+                },
+                "valueId": {
+                  "type": "integer"
+                }
+              }
+            },
+            "description": "One existing value per attribute; every variant uses the same attributes"
           },
-          "size": {
-            "type": "string"
+          "image": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional local main image"
+          },
+          "images": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string"
+                },
+                "alt": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Optional variant gallery"
           },
           "sku": {
             "type": "string"
@@ -757,14 +851,6 @@
               "ARCHIVED"
             ]
           },
-          "option1Name": {
-            "type": "string",
-            "default": "Color"
-          },
-          "option2Name": {
-            "type": "string",
-            "default": "Size"
-          },
           "seoTitle": {
             "type": "string",
             "nullable": true
@@ -815,6 +901,28 @@
           "slug": {
             "type": "string"
           },
+          "code": {
+            "type": "string",
+            "nullable": true,
+            "description": "Blank generates CAT-00000"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "image": {
+            "type": "string",
+            "nullable": true
+          },
+          "banner": {
+            "type": "string",
+            "nullable": true
+          },
+          "parentId": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Null makes a root; cycles are rejected"
+          },
           "position": {
             "type": "integer"
           },
@@ -823,10 +931,56 @@
           }
         },
         "example": {
-          "name": "Outerwear",
-          "slug": "outerwear",
+          "name": "T-Shirts",
+          "slug": "men-t-shirts",
+          "parentId": 2,
           "position": 1,
           "visible": true
+        }
+      },
+      "AdminAttribute": {
+        "type": "object",
+        "required": [
+          "name",
+          "position"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "position": {
+            "type": "integer"
+          }
+        },
+        "example": {
+          "name": "Size",
+          "position": 0
+        }
+      },
+      "AdminAttributeValue": {
+        "type": "object",
+        "required": [
+          "attributeId",
+          "value",
+          "position"
+        ],
+        "properties": {
+          "attributeId": {
+            "type": "integer"
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "position": {
+            "type": "integer"
+          }
+        },
+        "example": {
+          "attributeId": 1,
+          "value": "XL",
+          "position": 3
         }
       },
       "AdminBanner": {
@@ -932,6 +1086,12 @@
           },
           {
             "$ref": "#/components/schemas/AdminCategory"
+          },
+          {
+            "$ref": "#/components/schemas/AdminAttribute"
+          },
+          {
+            "$ref": "#/components/schemas/AdminAttributeValue"
           },
           {
             "$ref": "#/components/schemas/AdminBanner"
@@ -1233,6 +1393,8 @@
           "enum": [
             "products",
             "categories",
+            "attributes",
+            "attributeValues",
             "drops",
             "banners",
             "sections",
@@ -1351,21 +1513,33 @@
             "schema": {
               "type": "string"
             },
-            "description": "Category slug"
+            "description": "Category slug; includes every subcategory"
+          },
+          {
+            "in": "query",
+            "name": "opt",
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d+(,\\d+)*$"
+            },
+            "example": "3,12",
+            "description": "Attribute value IDs; a variant must match one chosen value of every filtered attribute"
           },
           {
             "in": "query",
             "name": "color",
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "Legacy label filter on the attribute named Color"
           },
           {
             "in": "query",
             "name": "size",
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "Legacy label filter on the attribute named Size"
           },
           {
             "in": "query",
@@ -2424,7 +2598,7 @@
         "tags": [
           "Products"
         ],
-        "summary": "List visible collections in the merchant's order",
+        "summary": "List reachable categories depth-first (a hidden category hides its branch)",
         "responses": {
           "200": {
             "description": "Each collection includes its published product count and lead image (empty when unavailable).",
@@ -2443,11 +2617,39 @@
                           {
                             "type": "object",
                             "properties": {
-                              "count": {
+                              "code": {
+                                "type": "string",
+                                "nullable": true
+                              },
+                              "description": {
+                                "type": "string"
+                              },
+                              "parentId": {
+                                "type": "integer",
+                                "nullable": true
+                              },
+                              "depth": {
                                 "type": "integer"
+                              },
+                              "path": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "childCount": {
+                                "type": "integer"
+                              },
+                              "count": {
+                                "type": "integer",
+                                "description": "Published products including subcategories"
                               },
                               "image": {
                                 "type": "string"
+                              },
+                              "banner": {
+                                "type": "string",
+                                "nullable": true
                               },
                               "alt": {
                                 "type": "string"
@@ -2465,8 +2667,15 @@
                       "id": 1,
                       "name": "Outerwear",
                       "slug": "outerwear",
+                      "code": "CAT-00001",
+                      "description": "",
+                      "parentId": null,
+                      "depth": 0,
+                      "path": [],
+                      "childCount": 0,
                       "count": 1,
                       "image": "/editorial/shell.webp",
+                      "banner": null,
                       "alt": "Signal Shell"
                     }
                   ]
@@ -3324,7 +3533,16 @@
             "name": "categoryId",
             "schema": {
               "type": "integer"
-            }
+            },
+            "description": "Includes subcategories"
+          },
+          {
+            "in": "query",
+            "name": "attributeId",
+            "schema": {
+              "type": "integer"
+            },
+            "description": "attributeValues only"
           },
           {
             "in": "query",

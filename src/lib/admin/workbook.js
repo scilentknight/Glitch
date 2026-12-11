@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
 import { formValidation } from "../validation/formValidation.js";
+import { optionKey } from "../variants.js";
 
 export const MAX_ROWS = 1000;
 const columns = [
@@ -177,9 +178,31 @@ export async function extractRows(bytes) {
   if (!rows.length) throw new Error("The Products sheet has no data rows.");
   return rows;
 }
+/** Map the workbook's Color and Size columns onto attributes of the same name.
+ * Values must already exist in Attributes; the import never invents them.
+ * @param {object} row @param {Array} attributes @returns {{options?:object[],optionKey?:string,errors:string[]}} */
+function resolveOptions(row, attributes) {
+  const errors = [],
+    options = [];
+  for (const [column, label] of [
+    ["Color", row.color],
+    ["Size", row.size],
+  ]) {
+    if (!label) continue;
+    const attribute = attributes.find((a) => a.name.toLowerCase() === column.toLowerCase());
+    const value = attribute?.values.find((v) => v.value.toLowerCase() === label.toLowerCase());
+    if (!attribute) errors.push(`Create a “${column}” attribute before importing ${column} values.`);
+    else if (!value) errors.push(`${column} “${label}” is not defined under Attributes.`);
+    else options.push({ attributeId: attribute.id, valueId: value.id });
+  }
+  return errors.length || options.length < 2
+    ? { errors }
+    : { options, optionKey: optionKey(options), errors };
+}
 /** Validate DB-independent and DB-dependent policies in one preview/import path.
- * @param {Array} rows @param {Array} categories @param {Array} products @param {Array} knownSkus */
-export function assessRows(rows, categories, products, knownSkus) {
+ * @param {Array} rows @param {Array} categories @param {Array} products @param {Array} knownSkus
+ * @param {Array} [attributes] Attribute catalog; when given, rows resolve to option IDs. */
+export function assessRows(rows, categories, products, knownSkus, attributes) {
   const cats = new Map(categories.map((x) => [x.slug.toLowerCase(), x.id])),
     db = new Map(products.map((x) => [x.slug.toLowerCase(), x]));
   const skus = new Set(knownSkus.map((v) => v.sku.toUpperCase())),
@@ -215,6 +238,14 @@ export function assessRows(rows, categories, products, knownSkus) {
       )
     )
       errors.push("This color and size already exists for the product.");
+    const resolved = attributes ? resolveOptions(v, attributes) : { errors: [] };
+    errors.push(...resolved.errors);
+    if (
+      resolved.optionKey &&
+      !errors.some((e) => e.includes("color and size")) &&
+      product?.variants.some((x) => x.optionKey === resolved.optionKey)
+    )
+      errors.push("This color and size already exists for the product.");
     if (product?.deletedAt) errors.push("Product is archived.");
     const identity = JSON.stringify([v.name, v.description, categoryId, v.status]);
     if (
@@ -232,7 +263,7 @@ export function assessRows(rows, categories, products, knownSkus) {
         "Rows sharing a slug must use the same product name, description, category and status.",
       );
     if (!errors.length) groups.set(v.slug, identity);
-    return { ...v, categoryId, errors };
+    return { ...v, categoryId, options: resolved.options, optionKey: resolved.optionKey, errors };
   });
 }
 /** Produce the downloadable per-row failure report. @param {Array} rows */

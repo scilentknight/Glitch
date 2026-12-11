@@ -1,21 +1,17 @@
 "use client";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowDown, ArrowUp, Plus, Save, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ImagePlus, Plus, Save, Trash2, X } from "lucide-react";
 import { request, notify } from "@/components/commerce/client";
 import { directory, human } from "@/lib/admin/directory";
 import { adminPolicy } from "@/lib/admin/policies";
 import { binaryRequest } from "./binary";
 import ProductPicker from "./ProductPicker";
+import CategorySelect from "./CategorySelect";
+import VariantBuilder from "./VariantBuilder";
+import { descendantIds } from "@/lib/tree";
 
-const freshVariant = () => ({
-  color: "",
-  size: "",
-  sku: "",
-  amount: "",
-  stock: 0,
-  lowStockThreshold: 3,
-});
+const isLocal = (u) => typeof u === "string" && /^\/(?![\\/])[^\\\s]*$/.test(u);
 const npt = (v) => (v ? new Date(Date.parse(v) + 20700000).toISOString().slice(0, 19) : "");
 const utc = (v) => (v ? new Date(`${v}+05:45`).toISOString() : null);
 const number = (v) => (v === "" ? NaN : Number(v));
@@ -26,14 +22,22 @@ const defaults = {
     description: "",
     categoryId: "",
     status: "DRAFT",
-    option1Name: "Color",
-    option2Name: "Size",
     seoTitle: "",
     seoDescription: "",
     images: [],
-    variants: [freshVariant()],
+    variants: [],
   },
-  categories: { name: "", slug: "", visible: true, position: 0 },
+  categories: {
+    name: "",
+    slug: "",
+    code: "",
+    description: "",
+    image: "",
+    banner: "",
+    parentId: null,
+    visible: true,
+    position: 0,
+  },
   banners: { title: "", subtitle: "", image: "", href: "/#catalog", visible: true, position: 0 },
   sections: { key: "collections", title: "", position: 0, visible: true },
   drops: {
@@ -52,7 +56,13 @@ function initialForm(resource, record) {
   if (resource === "products")
     return {
       ...record,
-      variants: record.variants.map((v) => ({ ...v, amount: String(v.price / 100) })),
+      variants: record.variants.map((v) => ({
+        ...v,
+        key: `v-${v.id}`,
+        amount: String(v.price / 100),
+        image: v.image || "",
+        images: v.images || [],
+      })),
     };
   if (resource === "drops")
     return { ...record, startsAt: npt(record.startsAt), endsAt: npt(record.endsAt) };
@@ -63,9 +73,13 @@ function payload(resource, form) {
     return {
       ...form,
       categoryId: number(form.categoryId),
-      variants: form.variants.map(({ amount, ...v }) => ({
-        ...v,
-        price: /^\d+(\.\d{1,2})?$/.test(amount) ? Math.round(Number(amount) * 100) : NaN,
+      variants: form.variants.map((v) => ({
+        ...(v.id ? { id: v.id, updatedAt: v.updatedAt } : {}),
+        sku: v.sku,
+        options: v.options || [],
+        image: v.image || null,
+        images: v.images || [],
+        price: /^\d+(\.\d{1,2})?$/.test(String(v.amount)) ? Math.round(Number(v.amount) * 100) : NaN,
         stock: number(v.stock),
         lowStockThreshold: number(v.lowStockThreshold),
       })),
@@ -78,9 +92,21 @@ function payload(resource, form) {
     };
   if (resource === "drops")
     return { ...form, startsAt: utc(form.startsAt), endsAt: utc(form.endsAt) };
+  if (resource === "categories")
+    return {
+      name: form.name,
+      slug: form.slug,
+      code: form.code || null,
+      description: form.description || null,
+      image: form.image || null,
+      banner: form.banner || null,
+      parentId: form.parentId ? Number(form.parentId) : null,
+      position: number(form.position),
+      visible: Boolean(form.visible),
+    };
   return { ...form, position: number(form.position) };
 }
-export default function Editor({ resource, record, categories = [] }) {
+export default function Editor({ resource, record, categories = [], attributes = [] }) {
   const [form, setForm] = useState(() => initialForm(resource, record)),
     [errors, setErrors] = useState({}),
     [message, setMessage] = useState(""),
@@ -90,6 +116,12 @@ export default function Editor({ resource, record, categories = [] }) {
     alert = useRef(null),
     def = directory[resource],
     set = (key, value) => setForm((f) => ({ ...f, [key]: value }));
+  // A category can never become a child of itself or of its own descendants.
+  const blocked = useMemo(
+    () =>
+      resource === "categories" && record ? descendantIds(categories, record.id) : new Set(),
+    [resource, record, categories],
+  );
   function changeItem(list, i, key, value) {
     setForm((f) => ({
       ...f,
@@ -217,23 +249,34 @@ export default function Editor({ resource, record, categories = [] }) {
       {label}
     </label>
   );
-  const imageField = (key, value, apply) => (
+  const imageField = (key, value, apply, label = "Local image URL") => (
     <>
-      {control(key, "Local image URL", value, apply, {
+      {control(key, label, value, apply, {
         hint: "Use an existing editorial asset or upload an image.",
       })}
-      <label>
-        Upload replacement
-        <input
-          type="file"
-          accept="image/png,image/jpeg,image/webp,image/avif"
-          onChange={(e) => {
-            const file = e.target.files[0];
-            e.target.value = "";
-            upload(file, apply);
-          }}
-        />
-      </label>
+      <div className="ops-image-field">
+        {isLocal(value) ? (
+          <div className="ops-media-tile">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={value} alt="" />
+            <button type="button" aria-label={`Remove ${label.toLowerCase()}`} onClick={() => apply("")}>
+              <X size={13} />
+            </button>
+          </div>
+        ) : null}
+        <label className="ops-upload">
+          <ImagePlus size={14} /> {value ? "Replace" : "Upload"} image
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/avif"
+            onChange={(e) => {
+              const file = e.target.files[0];
+              e.target.value = "";
+              upload(file, apply);
+            }}
+          />
+        </label>
+      </div>
     </>
   );
   return (
@@ -260,18 +303,58 @@ export default function Editor({ resource, record, categories = [] }) {
           {["products", "categories", "drops"].includes(resource) && field("name", "Name")}
           {["products", "categories"].includes(resource) &&
             field("slug", "URL slug", { hint: "Lowercase words separated by hyphens." })}
+          {resource === "categories" && (
+            <>
+              {field("code", "Category code", {
+                hint: "Leave blank to generate one such as CAT-00012.",
+              })}
+              <CategorySelect
+                label="Parent category"
+                name="parentId"
+                rows={categories}
+                value={form.parentId}
+                allowRoot
+                exclude={blocked}
+                error={errors.parentId}
+                onChange={(v) => set("parentId", v)}
+              />
+              {field("description", "Description", { type: "textarea", wide: true })}
+              {imageField("image", form.image, (v) => set("image", v), "Main image")}
+              {imageField("banner", form.banner, (v) => set("banner", v), "Banner image")}
+              {control(
+                "visible",
+                "Status",
+                form.visible ? "1" : "0",
+                (v) => set("visible", v === "1"),
+                {
+                  options: [
+                    ["1", "Active (visible on storefront)"],
+                    ["0", "Hidden"],
+                  ],
+                  hint: "Hiding a category also hides its subcategories on the storefront.",
+                },
+              )}
+              {field("position", "Sort position", {
+                type: "number",
+                hint: "Lower positions appear first among siblings.",
+              })}
+            </>
+          )}
           {["products", "drops"].includes(resource) &&
             field("description", "Description", { type: "textarea", wide: true })}
           {resource === "products" && (
             <>
-              {field("categoryId", "Category", {
-                options: [["", "Select category"], ...categories.map((c) => [c.id, c.name])],
-              })}
+              <CategorySelect
+                label="Category"
+                name="categoryId"
+                rows={categories}
+                value={form.categoryId === "" ? null : form.categoryId}
+                error={errors.categoryId}
+                onChange={(v) => set("categoryId", v ?? "")}
+              />
               {field("status", "Publication status", {
                 options: ["DRAFT", "ACTIVE", "ARCHIVED"].map((v) => [v, human(v)]),
               })}
-              {field("option1Name", "First option label")}
-              {field("option2Name", "Second option label")}
               {field("seoTitle", "SEO title", { wide: true })}
               {field("seoDescription", "SEO description", { wide: true, type: "textarea" })}
             </>
@@ -288,7 +371,7 @@ export default function Editor({ resource, record, categories = [] }) {
               {imageField("image", form.image, (v) => set("image", v))}
             </>
           )}
-          {["categories", "sections", "banners"].includes(resource) && (
+          {["sections", "banners"].includes(resource) && (
             <>
               {field("position", "Sort position", {
                 type: "number",
@@ -330,9 +413,10 @@ export default function Editor({ resource, record, categories = [] }) {
           <>
             <div className="ops-subcard">
               <p className="ops-label">Product imagery</p>
-              <h3>Gallery ({form.images.length}/12)</h3>
+              <h3>Main image &amp; gallery ({form.images.length}/12)</h3>
               <p>
-                The first image is the storefront cover. Add descriptive alt text for every image.
+                Product-level images, separate from variant images. The first image is the main
+                image used for listings; add descriptive alt text for every image.
               </p>
               {form.images.map((img, i) => (
                 <div className="ops-repeat" key={i}>
@@ -402,60 +486,20 @@ export default function Editor({ resource, record, categories = [] }) {
                 Add image
               </button>
             </div>
-            <div className="ops-subcard">
-              <p className="ops-label">Stock keeping units</p>
-              <h3>Variants ({form.variants.length})</h3>
-              <p>
-                Each option pair and SKU must be unique. For a SKU with orders or stock history, set
-                stock to zero instead of removing it.
-              </p>
-              {form.variants.map((v, i) => (
-                <div key={v.id || `new-${i}`} className="ops-repeat">
-                  <div className="ops-cardhead">
-                    <b>Variant {i + 1}</b>
-                    <button
-                      type="button"
-                      className="ops-btn"
-                      disabled={form.variants.length === 1}
-                      onClick={() => remove("variants", i)}
-                    >
-                      Remove
-                    </button>
-                  </div>
-                  <div className="ops-grid">
-                    {[
-                      ["sku", "SKU"],
-                      ["color", form.option1Name || "Color"],
-                      ["size", form.option2Name || "Size"],
-                      ["amount", "Price (NPR)"],
-                      ["stock", "On-hand units"],
-                      ["lowStockThreshold", "Alert threshold"],
-                    ].map(([key, label]) => (
-                      <div key={key}>
-                        {control(
-                          `variants.${i}.${key === "amount" ? "price" : key}`,
-                          label,
-                          v[key],
-                          (value) => changeItem("variants", i, key, value),
-                          ["amount", "stock", "lowStockThreshold"].includes(key)
-                            ? { type: "number", step: key === "amount" ? ".01" : "1" }
-                            : {},
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
-              <button
-                type="button"
-                className="ops-btn"
-                disabled={form.variants.length >= 120}
-                onClick={() => set("variants", [...form.variants, freshVariant()])}
-              >
-                <Plus size={14} />
-                Add variant
-              </button>
-            </div>
+            <VariantBuilder
+              attributes={attributes}
+              variants={form.variants}
+              errors={errors}
+              productName={form.name}
+              productCode={record?.code || form.slug}
+              upload={upload}
+              onChange={(next) =>
+                setForm((f) => ({
+                  ...f,
+                  variants: typeof next === "function" ? next(f.variants) : next,
+                }))
+              }
+            />
           </>
         )}
         <div className="ops-save">

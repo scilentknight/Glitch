@@ -7,6 +7,7 @@ import { addressLines, adminPolicy, statusSteps } from "@/lib/admin/policies";
 import { money, human, moment } from "@/lib/admin/directory";
 import { Badge } from "./Panel";
 import { download } from "./binary";
+import { variantLabel } from "@/lib/variants";
 
 export default function OrderDetail({ order }) {
   const router = useRouter(),
@@ -164,7 +165,7 @@ export default function OrderDetail({ order }) {
                     </div>
                   </td>
                   <td>
-                    {i.color} / {i.size}
+                    {variantLabel(i)}
                   </td>
                   <td>{money(i.price)}</td>
                   <td>{i.quantity}</td>
