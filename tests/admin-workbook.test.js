@@ -96,7 +96,9 @@ describe("admin field contracts", () => {
       description: "Shell",
       images: [],
       status: "ACTIVE",
-      variants: [{ sku: "SKU", size: "M", color: "Black", price: 10, stock: 0 }],
+      variants: [
+        { sku: "SKU", options: [{ attributeId: 1, valueId: 2 }], price: 10, stock: 0 },
+      ],
       passwordHash: "never persist",
     };
     expect(adminData("products", body)).not.toHaveProperty("passwordHash");
@@ -106,7 +108,12 @@ describe("admin field contracts", () => {
       variants: [body.variants[0], body.variants[0]],
     });
     expect(Object.keys(bad.errors)).toEqual(
-      expect.arrayContaining(["images.0.alt", "images.0.url", "variants.1.sku", "variants.1.size"]),
+      expect.arrayContaining([
+        "images.0.alt",
+        "images.0.url",
+        "variants.1.sku",
+        "variants.1.options",
+      ]),
     );
   });
   it("rejects invalid date order, unsupported request fields and excessive pagination", () => {

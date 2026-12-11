@@ -2,11 +2,12 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { adminPageUser } from "@/lib/admin/access";
 import { directory } from "@/lib/admin/directory";
-import { listAdmin } from "@/lib/admin/queries";
+import { categoryRows, listAdmin } from "@/lib/admin/queries";
 import { prisma } from "@/lib/prisma";
 import { AdminTable } from "@/components/admin/Table";
 import { Action, Heading, Notice } from "@/components/admin/Panel";
 import { LazyExcel } from "@/components/admin/LazyTools";
+import CategoryTree from "@/components/admin/CategoryTree";
 
 export default async function ResourcePage({ params, searchParams }) {
   await adminPageUser();
@@ -18,12 +19,23 @@ export default async function ResourcePage({ params, searchParams }) {
     ["orders", "addresses"].includes(resource) ||
     (resource === "delivery" && query.level !== "provinces");
   let data, options;
+  if (resource === "categories") {
+    const rows = JSON.parse(JSON.stringify(await categoryRows()));
+    return (
+      <>
+        <Heading eyebrow={`Operations / ${def.group}`} title={def.name} description={def.intro}>
+          <Action primary href="/admin/categories/new">
+            New category
+          </Action>
+        </Heading>
+        <CategoryTree rows={rows} />
+      </>
+    );
+  }
   try {
     const [page, categories, provinces, districts] = await Promise.all([
       listAdmin(resource, { dir: def.asc ? "asc" : "desc", ...query }),
-      ["products", "inventory"].includes(resource)
-        ? prisma.category.findMany({ select: { id: true, name: true }, orderBy: { name: "asc" } })
-        : [],
+      ["products", "inventory"].includes(resource) ? categoryRows() : [],
       region
         ? prisma.province.findMany({ select: { id: true, name: true }, orderBy: { name: "asc" } })
         : null,

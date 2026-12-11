@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { HttpError, parse } from "@/lib/api";
+import { variantLabel } from "@/lib/variants";
 
 const line = z.object({
   variantId: z.number().int().positive(),
@@ -18,15 +19,15 @@ async function lines(tx, userId) {
     select: {
       quantity: true,
       variant: { select: {
-        id: true, sku: true, color: true, size: true, price: true, stock: true,
+        id: true, sku: true, title: true, color: true, size: true, price: true, stock: true, image: true,
         product: {select: {name:true, slug:true,images:{orderBy:{position:"asc"},take:1,select:{url:true}}}},
       }},
     },
     orderBy: [{createdAt:"asc"},{variantId:"asc"}], take:100,
   });
   return rows.map(({quantity,variant:v}) => ({
-    variantId:v.id, quantity, sku:v.sku, color:v.color, size:v.size, price:v.price, stock:v.stock,
-    productName:v.product.name, slug:v.product.slug, image:v.product.images[0]?.url ?? "",
+    variantId:v.id, quantity, sku:v.sku, color:v.color, size:v.size, options:variantLabel(v), price:v.price, stock:v.stock,
+    productName:v.product.name, slug:v.product.slug, image:v.image || (v.product.images[0]?.url ?? ""),
   }));
 }
 

@@ -3,17 +3,17 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "./prisma.js";
 import { editorialImage, dropStatus } from "../components/store/format.js";
+import { descendantIds, flattenTree, reachable } from "./tree.js";
 
 const category = { select: { id: true, name: true, slug: true } };
 const select = {
   id: true,
   slug: true,
   name: true,
+  code: true,
   description: true,
   seoTitle: true,
   seoDescription: true,
-  option1Name: true,
-  option2Name: true,
   categoryId: true,
   category,
   images: { select: { url: true, alt: true }, orderBy: { position: "asc" } },
@@ -21,22 +21,74 @@ const select = {
     select: {
       id: true,
       sku: true,
+      title: true,
       color: true,
       size: true,
       price: true,
       stock: true,
       lowStockThreshold: true,
+      image: true,
+      images: { select: { url: true, alt: true }, orderBy: { position: "asc" } },
+      options: {
+        select: {
+          attributeId: true,
+          valueId: true,
+          attribute: { select: { name: true, position: true } },
+          value: { select: { value: true, position: true } },
+        },
+      },
     },
     orderBy: { id: "asc" },
   },
 };
-const listed = { status: "ACTIVE", deletedAt: null, category: { visible: true } };
+
+/** Every category once, cached; storefront reachability and subtrees derive from it. */
+const categoryIndex = unstable_cache(
+  () =>
+    prisma.category.findMany({
+      orderBy: [{ position: "asc" }, { id: "asc" }],
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        code: true,
+        description: true,
+        image: true,
+        banner: true,
+        parentId: true,
+        visible: true,
+      },
+    }),
+  ["catalog-category-index-v1"],
+  { revalidate: 60, tags: ["catalog"] },
+);
+/** IDs of categories a shopper can reach: visible, under visible ancestors. */
+async function openCategoryIds() {
+  return reachable(await categoryIndex()).map((c) => c.id);
+}
+/** Prisma filter for products a shopper may see. */
+async function listedWhere() {
+  return {
+    status: "ACTIVE",
+    deletedAt: null,
+    categoryId: { in: await openCategoryIds() },
+  };
+}
+
 const text = z.string().trim().min(1).max(191).optional();
 const price = z.coerce.number().int().nonnegative().max(2147483647).optional();
 export const catalogQuery = z
   .object({
     q: z.string().trim().min(1).max(100).optional(),
     category: text,
+    /** Attribute value IDs, comma separated; values of one attribute match any, attributes all. */
+    opt: z
+      .string()
+      .trim()
+      .max(200)
+      .regex(/^\d{1,10}(,\d{1,10}){0,19}$/, "Invalid option filter.")
+      .optional(),
+    /** Legacy label filters, matched against attributes named Color and Size. */
     color: text,
     size: text,
     minPrice: price,
@@ -50,27 +102,99 @@ export const catalogQuery = z
     path: ["maxPrice"],
     message: "Maximum price must be at least the minimum price.",
   });
-const normalizeProduct = (p) => ({
-  ...p,
-  images: p.images.map((i) => ({ ...i, url: editorialImage(i.url) })).filter((i) => i.url),
-});
+const imageList = (list) =>
+  list.map((i) => ({ ...i, url: editorialImage(i.url) })).filter((i) => i.url);
+/** Flatten option joins into an attribute list on the product and plain ID pairs on variants. */
+const normalizeProduct = (p) => {
+  const attributes = new Map();
+  for (const v of p.variants)
+    for (const o of v.options) {
+      if (!attributes.has(o.attributeId))
+        attributes.set(o.attributeId, {
+          id: o.attributeId,
+          name: o.attribute.name,
+          position: o.attribute.position,
+          values: new Map(),
+        });
+      attributes.get(o.attributeId).values.set(o.valueId, {
+        id: o.valueId,
+        value: o.value.value,
+        position: o.value.position,
+      });
+    }
+  const byPosition = (a, b) => a.position - b.position || a.id - b.id;
+  return {
+    ...p,
+    images: imageList(p.images),
+    attributes: [...attributes.values()]
+      .sort(byPosition)
+      .map((a) => ({
+        id: a.id,
+        name: a.name,
+        values: [...a.values.values()].sort(byPosition).map(({ id, value }) => ({ id, value })),
+      })),
+    variants: p.variants.map(({ options, image, images, ...v }) => ({
+      ...v,
+      image: editorialImage(image) || null,
+      images: imageList(images),
+      options: options.map(({ attributeId, valueId }) => ({ attributeId, valueId })),
+    })),
+  };
+};
+/** One EXISTS clause per attribute so a variant must carry a chosen value of every filtered attribute. */
+async function optionPredicates(opt, color, size) {
+  const out = [];
+  if (opt) {
+    const ids = [...new Set(opt.split(",").map(Number))];
+    const values = await prisma.attributeValue.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, attributeId: true },
+    });
+    if (values.length !== ids.length) return [Prisma.sql`FALSE`];
+    const groups = new Map();
+    for (const v of values) groups.set(v.attributeId, [...(groups.get(v.attributeId) || []), v.id]);
+    for (const list of groups.values())
+      out.push(
+        Prisma.sql`EXISTS (SELECT 1 FROM VariantOption vo WHERE vo.variantId=v.id AND vo.valueId IN (${Prisma.join(list)}))`,
+      );
+  }
+  for (const [name, label] of [
+    ["Color", color],
+    ["Size", size],
+  ])
+    if (label)
+      out.push(
+        Prisma.sql`EXISTS (SELECT 1 FROM VariantOption vo JOIN AttributeValue av ON av.id=vo.valueId JOIN Attribute a ON a.id=vo.attributeId WHERE vo.variantId=v.id AND a.name=${name} AND av.value=${label})`,
+      );
+  return out;
+}
 export const pageSize = 12;
 /** Read one page sorted by the minimum price of matching variants; SQL values are bound parameters.
  * @param {object} query @returns {Promise<{products:object[],total:number,page:number}>} */
 export const listProducts = unstable_cache(
   async (query = {}) => {
-    const { q, category, color, size, minPrice, maxPrice, page, sort, inStock, drop } =
+    const { q, category, opt, color, size, minPrice, maxPrice, page, sort, inStock, drop } =
       catalogQuery.parse(query);
-    const predicates = [Prisma.sql`p.status='ACTIVE' AND p.deletedAt IS NULL AND c.visible=true`];
+    const rows = await categoryIndex();
+    const open = reachable(rows);
+    let scope = open.map((c) => c.id);
+    if (category) {
+      // A category includes every product filed anywhere beneath it.
+      const root = open.find((c) => c.slug === category);
+      const allowed = new Set(scope);
+      scope = root ? [...descendantIds(open, root.id)].filter((id) => allowed.has(id)) : [];
+    }
+    const predicates = [
+      Prisma.sql`p.status='ACTIVE' AND p.deletedAt IS NULL`,
+      scope.length ? Prisma.sql`p.categoryId IN (${Prisma.join(scope)})` : Prisma.sql`FALSE`,
+    ];
     if (q) {
       const prefix = q.replace(/[\\_%]/g, "\\$&") + "%";
       predicates.push(
-        Prisma.sql`(p.name LIKE ${prefix} OR c.name LIKE ${prefix} OR v.sku LIKE ${prefix})`,
+        Prisma.sql`(p.name LIKE ${prefix} OR c.name LIKE ${prefix} OR v.sku LIKE ${prefix} OR p.code LIKE ${prefix})`,
       );
     }
-    if (category) predicates.push(Prisma.sql`c.slug=${category}`);
-    if (size) predicates.push(Prisma.sql`v.size=${size}`);
-    if (color) predicates.push(Prisma.sql`v.color=${color}`);
+    predicates.push(...(await optionPredicates(opt, color, size)));
     if (inStock) predicates.push(Prisma.sql`v.stock>0`);
     if (drop)
       predicates.push(
@@ -90,7 +214,7 @@ export const listProducts = unstable_cache(
       prisma.$queryRaw`SELECT COUNT(DISTINCT p.id) AS total ${from}`,
     ]);
     const data = await prisma.product.findMany({
-      where: { id: { in: results.map((r) => r.id) }, ...listed },
+      where: { id: { in: results.map((r) => r.id) }, ...(await listedWhere()) },
       select,
     });
     const byId = new Map(data.map((p) => [p.id, p]));
@@ -105,68 +229,94 @@ export const listProducts = unstable_cache(
       total: Number(count.total),
     };
   },
-  ["catalog-pages-v2"],
+  ["catalog-pages-v3"],
   { revalidate: 60, tags: ["catalog"] },
 );
 
 /** @param {string} slug @returns {Promise<object|null>} */
 export const getProduct = unstable_cache(
   async (slug) => {
-    const p = await prisma.product.findFirst({ where: { slug, ...listed }, select });
+    const p = await prisma.product.findFirst({ where: { slug, ...(await listedWhere()) }, select });
     return p ? normalizeProduct(p) : null;
   },
-  ["product-v2"],
+  ["product-v3"],
   { revalidate: 60, tags: ["catalog"] },
 );
 
+/**
+ * Reachable categories depth-first with `depth`, `path`, `childCount`, a product count that
+ * includes subcategories, and a cover image (the category's own, else a product photo).
+ */
 export const getCategories = unstable_cache(
   async () => {
-    const rows = await prisma.category.findMany({
-      where: { visible: true },
-      orderBy: [{ position: "asc" }, { id: "asc" }],
-      select: {
-        ...category.select,
-        _count: { select: { products: { where: { status: "ACTIVE", deletedAt: null } } } },
-        products: {
-          where: { status: "ACTIVE", deletedAt: null, images: { some: {} } },
-          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-          take: 1,
+    const open = reachable(await categoryIndex());
+    const ids = open.map((c) => c.id);
+    const stats = ids.length
+      ? await prisma.category.findMany({
+          where: { id: { in: ids } },
           select: {
-            images: { orderBy: { position: "asc" }, take: 1, select: { url: true, alt: true } },
+            id: true,
+            _count: { select: { products: { where: { status: "ACTIVE", deletedAt: null } } } },
+            products: {
+              where: { status: "ACTIVE", deletedAt: null, images: { some: {} } },
+              orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+              take: 1,
+              select: {
+                images: { orderBy: { position: "asc" }, take: 1, select: { url: true, alt: true } },
+              },
+            },
           },
-        },
-      },
+        })
+      : [];
+    const own = new Map(stats.map((s) => [s.id, s]));
+    return flattenTree(open).map((c) => {
+      const subtree = [...descendantIds(open, c.id)];
+      const photo = subtree.map((id) => own.get(id)?.products[0]?.images[0]).find(Boolean);
+      return {
+        id: c.id,
+        name: c.name,
+        slug: c.slug,
+        code: c.code,
+        description: c.description || "",
+        parentId: c.parentId,
+        depth: c.depth,
+        path: c.path,
+        childCount: c.childCount,
+        count: subtree.reduce((n, id) => n + (own.get(id)?._count.products || 0), 0),
+        image: editorialImage(c.image) || editorialImage(photo?.url),
+        banner: editorialImage(c.banner) || null,
+        alt: c.image ? c.name : photo?.alt || c.name,
+      };
     });
-    return rows.map(({ products, _count, ...c }) => ({
-      ...c,
-      count: _count.products,
-      image: editorialImage(products[0]?.images[0]?.url),
-      alt: products[0]?.images[0]?.alt || c.name,
-    }));
   },
-  ["catalog-categories-v1"],
+  ["catalog-categories-v2"],
   { revalidate: 60, tags: ["catalog"] },
 );
 
 /** Global lists keep options available across pages, rather than deriving them from 12 products. */
 export const getFacets = unstable_cache(
   async () => {
-    const [colors, sizes] = await Promise.all(
-      ["color", "size"].map((key) =>
-        prisma.variant.groupBy({
-          by: [key],
-          where: { product: listed },
-          orderBy: { [key]: "asc" },
-        }),
-      ),
-    );
-    return { colors: colors.map((x) => x.color), sizes: sizes.map((x) => x.size) };
+    const listed = await listedWhere();
+    const attributes = await prisma.attribute.findMany({
+      where: { options: { some: { variant: { product: listed } } } },
+      orderBy: [{ position: "asc" }, { id: "asc" }],
+      select: {
+        id: true,
+        name: true,
+        values: {
+          where: { options: { some: { variant: { product: listed } } } },
+          orderBy: [{ position: "asc" }, { id: "asc" }],
+          select: { id: true, value: true },
+        },
+      },
+    });
+    return { attributes };
   },
-  ["catalog-facets-v1"],
+  ["catalog-facets-v2"],
   { revalidate: 60, tags: ["catalog"] },
 );
 
-const dropSelect = {
+const dropSelect = (listed) => ({
   id: true,
   name: true,
   description: true,
@@ -179,7 +329,7 @@ const dropSelect = {
     orderBy: { productId: "asc" },
     select: { productId: true, product: { select: { name: true, slug: true } } },
   },
-};
+});
 const readyDrop = (d, now) => ({
   ...d,
   banner: editorialImage(d.banner) || null,
@@ -209,7 +359,7 @@ export async function getDropPage(query = {}) {
   const [rows, total, start, end] = await Promise.all([
     prisma.drop.findMany({
       where,
-      select: dropSelect,
+      select: dropSelect(await listedWhere()),
       take: pageSize,
       skip: (page - 1) * pageSize,
       orderBy: [{ startsAt: status === "UPCOMING" ? "asc" : "desc" }, { id: "desc" }],
@@ -240,12 +390,13 @@ export async function getDropPage(query = {}) {
 }
 /** The next scheduled campaign and most recently launched campaign need not be on calendar page one. */
 async function heroDrops() {
-  const now = new Date();
+  const now = new Date(),
+    listed = await listedWhere();
   const results = await Promise.all(
     ["UPCOMING", "LIVE"].map((status) =>
       prisma.drop.findFirst({
         where: dropWhere(status, now),
-        select: dropSelect,
+        select: dropSelect(listed),
         orderBy: [{ startsAt: status === "UPCOMING" ? "asc" : "desc" }, { id: "desc" }],
       }),
     ),

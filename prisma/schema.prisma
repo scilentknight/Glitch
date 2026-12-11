@@ -168,17 +168,31 @@ model Category {
   name String
   /// Stable public URL key.
   slug String @unique
+  /// Merchant-facing reference, e.g. CAT-00001.
+  code String? @unique @db.VarChar(32)
+  description String? @db.Text
+  /// Main (tile) image and wide banner image, both local URLs.
+  image String?
+  banner String?
+  /// Self-referencing tree; a null parent is a root category.
+  parentId Int?
+  parent Category? @relation("CategoryTree", fields:[parentId], references:[id], onDelete:Restrict)
+  children Category[] @relation("CategoryTree")
   position Int @default(0)
   visible Boolean @default(true)
   products Product[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  /// Ordered children of a node.
+  @@index([parentId,position])
 }
 model Product {
   id Int @id @default(autoincrement())
   name String
   /// Canonical product URL.
   slug String @unique
+  /// Merchant-facing reference, e.g. GLT-00001.
+  code String? @unique @db.VarChar(32)
   description String @db.Text
   seoTitle String?
   seoDescription String?
@@ -213,12 +227,70 @@ model ProductImage {
   /// Ordered gallery.
   @@index([productId,position])
 }
+model Attribute {
+  id Int @id @default(autoincrement())
+  /// Attribute type such as Size or Color.
+  name String @unique @db.VarChar(100)
+  position Int @default(0)
+  values AttributeValue[]
+  options VariantOption[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+model AttributeValue {
+  id Int @id @default(autoincrement())
+  attributeId Int
+  attribute Attribute @relation(fields:[attributeId],references:[id],onDelete:Cascade)
+  value String @db.VarChar(100)
+  position Int @default(0)
+  options VariantOption[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// A value appears once per attribute.
+  @@unique([attributeId,value])
+  /// Ordered value lists.
+  @@index([attributeId,position])
+}
+/// One chosen value per attribute for a variant.
+model VariantOption {
+  variantId Int
+  attributeId Int
+  valueId Int
+  variant Variant @relation(fields:[variantId],references:[id],onDelete:Cascade)
+  attribute Attribute @relation(fields:[attributeId],references:[id],onDelete:Restrict)
+  value AttributeValue @relation(fields:[valueId],references:[id],onDelete:Restrict)
+  @@id([variantId,attributeId])
+  /// Value usage checks and storefront filters.
+  @@index([valueId])
+  @@index([attributeId])
+}
+model VariantImage {
+  id Int @id @default(autoincrement())
+  variantId Int
+  variant Variant @relation(fields:[variantId],references:[id],onDelete:Cascade)
+  url String
+  alt String
+  position Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  /// Ordered variant gallery.
+  @@index([variantId,position])
+}
 model Variant {
   id Int @id @default(autoincrement())
   productId Int
   product Product @relation(fields:[productId],references:[id])
-  color String
-  size String
+  /// Legacy option labels kept for historical rows; options are authoritative.
+  color String @default("")
+  size String @default("")
+  /// Display label of the option combination, e.g. "Black / L".
+  title String @default("") @db.VarChar(255)
+  /// Value IDs ordered by attribute ID; one combination per product.
+  optionKey String @db.VarChar(191)
+  /// Optional variant main image; the gallery lives in VariantImage.
+  image String?
+  options VariantOption[]
+  images VariantImage[]
   /// Prevent duplicate physical SKUs on imports.
   sku String @unique
   price Int
@@ -229,8 +301,8 @@ model Variant {
   movements StockMovement[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-  /// Each option pair resolves one SKU.
-  @@unique([productId,color,size])
+  /// Each option combination resolves one SKU.
+  @@unique([productId,optionKey])
   /// In-stock variants on product page.
   @@index([productId,stock])
 }
@@ -371,6 +443,8 @@ model OrderItem {
   sku String
   color String
   size String
+  /// Snapshot of the variant's option label at purchase time.
+  options String @default("") @db.VarChar(255)
   price Int
   quantity Int
   createdAt DateTime @default(now())

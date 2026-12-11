@@ -4,11 +4,14 @@ import { HttpError, validation } from "@/lib/api";
 import { mail } from "@/lib/orders-inventory";
 import { transaction } from "@/lib/orders-payments";
 import { adminData, adminPolicy, dropStatus, statusSteps } from "./policies.js";
+import { optionKey } from "../variants.js";
 
 const conflict = (message) => new HttpError(409, message);
 const unavailable = () => new HttpError(405, "This resource is read-only");
 const models = {
   categories: "category",
+  attributes: "attribute",
+  attributeValues: "attributeValue",
   sections: "homeSection",
   banners: "banner",
   drops: "drop",
@@ -35,6 +38,42 @@ export async function auditStock(tx, v, before, reason) {
   }
 }
 
+const pad = (id) => String(id).padStart(5, "0");
+const invalid = (field, message) => new HttpError(422, message, { [field]: [message] });
+
+/** Resolve submitted option pairs against the attribute catalog and label each variant.
+ * @returns {Promise<Array<{key:string,title:string}>>} */
+async function resolveOptions(tx, variants) {
+  const valueIds = [...new Set(variants.flatMap((v) => v.options.map((o) => o.valueId)))];
+  const values = await tx.attributeValue.findMany({
+    where: { id: { in: valueIds } },
+    select: { id: true, value: true, attributeId: true, attribute: { select: { position: true } } },
+  });
+  const byId = new Map(values.map((v) => [v.id, v]));
+  const keys = new Set();
+  return variants.map((v, index) => {
+    for (const o of v.options) {
+      const value = byId.get(o.valueId);
+      if (!value || value.attributeId !== o.attributeId)
+        throw invalid(
+          `variants.${index}.options`,
+          `Variant ${index + 1}: an attribute value no longer exists. Reload the attributes.`,
+        );
+    }
+    const key = optionKey(v.options);
+    if (keys.has(key))
+      throw invalid(`variants.${index}.options`, `Variant ${index + 1}: duplicate combination`);
+    keys.add(key);
+    const title = [...v.options]
+      .map((o) => byId.get(o.valueId))
+      .sort((a, b) => a.attribute.position - b.attribute.position || a.attributeId - b.attributeId)
+      .map((x) => x.value)
+      .join(" / ")
+      .slice(0, 255);
+    return { key, title };
+  });
+}
+
 async function saveProduct(tx, id, v) {
   const { images, variants, updatedAt, ...data } = v;
   const category = await tx.category.findUnique({
@@ -45,6 +84,7 @@ async function saveProduct(tx, id, v) {
     throw new HttpError(422, "Category no longer exists", {
       categoryId: ["Select an existing category"],
     });
+  const labels = await resolveOptions(tx, variants);
   if (id) {
     if (
       !updatedAt ||
@@ -56,7 +96,10 @@ async function saveProduct(tx, id, v) {
       ).count
     )
       throw conflict(stale);
-  } else id = (await tx.product.create({ data, select: { id: true } })).id;
+  } else {
+    id = (await tx.product.create({ data, select: { id: true } })).id;
+    await tx.product.update({ where: { id }, data: { code: `GLT-${pad(id)}` } });
+  }
   const current = await tx.variant.findMany({ where: { productId: id } });
   const keep = new Set(variants.map((x) => x.id).filter(Boolean));
   if (keep.size !== variants.filter((x) => x.id).length) throw conflict("Duplicate variant ID");
@@ -71,24 +114,44 @@ async function saveProduct(tx, id, v) {
       );
     await tx.variant.delete({ where: { id: old.id } });
   }
-  for (const { id: variantId, updatedAt: revision, ...item } of variants) {
+  // Check every revision first and park kept combinations on a temporary key, so
+  // combinations can move between existing variants without a uniqueness clash.
+  for (const { id: variantId, updatedAt: revision } of variants.filter((x) => x.id)) {
+    if (
+      !current.some((x) => x.id === variantId) ||
+      !revision ||
+      !(
+        await tx.variant.updateMany({
+          where: { id: variantId, productId: id, updatedAt: new Date(revision) },
+          data: { optionKey: `tmp-${variantId}` },
+        })
+      ).count
+    )
+      throw conflict(stale);
+  }
+  for (const [index, item] of variants.entries()) {
+    const { id: variantId, updatedAt: _revision, options, images: gallery, ...fields } = item;
+    const values = {
+      ...fields,
+      image: fields.image || null,
+      optionKey: labels[index].key,
+      title: labels[index].title,
+    };
     let before = null,
       after;
     if (variantId) {
       before = current.find((x) => x.id === variantId);
-      if (
-        !before ||
-        !revision ||
-        !(
-          await tx.variant.updateMany({
-            where: { id: variantId, productId: id, updatedAt: new Date(revision) },
-            data: item,
-          })
-        ).count
-      )
-        throw conflict(stale);
-      after = await tx.variant.findUniqueOrThrow({ where: { id: variantId } });
-    } else after = await tx.variant.create({ data: { ...item, productId: id } });
+      after = await tx.variant.update({ where: { id: variantId }, data: values });
+      await tx.variantOption.deleteMany({ where: { variantId } });
+      await tx.variantImage.deleteMany({ where: { variantId } });
+    } else after = await tx.variant.create({ data: { ...values, productId: id } });
+    await tx.variantOption.createMany({
+      data: options.map((o) => ({ ...o, variantId: after.id })),
+    });
+    if (gallery.length)
+      await tx.variantImage.createMany({
+        data: gallery.map((im, position) => ({ ...im, position, variantId: after.id })),
+      });
     await auditStock(tx, after, before, "Product editor");
   }
   await tx.productImage.deleteMany({ where: { productId: id } });
@@ -96,6 +159,100 @@ async function saveProduct(tx, id, v) {
     await tx.productImage.createMany({
       data: images.map((im, position) => ({ ...im, position, productId: id })),
     });
+  return { id };
+}
+
+/** Recompute stored variant labels after a value is renamed or attributes are reordered. */
+async function retitle(tx, where) {
+  const rows = await tx.variant.findMany({
+    where: { options: { some: where } },
+    select: {
+      id: true,
+      options: {
+        select: {
+          attributeId: true,
+          value: { select: { value: true } },
+          attribute: { select: { position: true } },
+        },
+      },
+    },
+  });
+  for (const r of rows) {
+    const title = [...r.options]
+      .sort((a, b) => a.attribute.position - b.attribute.position || a.attributeId - b.attributeId)
+      .map((o) => o.value.value)
+      .join(" / ")
+      .slice(0, 255);
+    await tx.variant.update({ where: { id: r.id }, data: { title } });
+  }
+}
+
+async function saveCategory(tx, id, v) {
+  const { code, ...data } = v;
+  data.parentId = data.parentId ?? null;
+  data.description = data.description || null;
+  data.image = data.image || null;
+  data.banner = data.banner || null;
+  if (data.parentId) {
+    if (id && data.parentId === id)
+      throw invalid("parentId", "A category cannot be its own parent");
+    // Walk up from the proposed parent; meeting this category would create a cycle.
+    let cursor = data.parentId;
+    const seen = new Set();
+    while (cursor) {
+      if (seen.has(cursor)) break;
+      seen.add(cursor);
+      const node = await tx.category.findUnique({
+        where: { id: cursor },
+        select: { id: true, parentId: true },
+      });
+      if (!node) throw invalid("parentId", "The parent category no longer exists");
+      if (id && node.parentId === id)
+        throw invalid("parentId", "A category cannot be moved under one of its own subcategories");
+      cursor = node.parentId;
+    }
+  }
+  const record = id
+    ? await tx.category.update({ where: { id }, data, select: { id: true } })
+    : await tx.category.create({ data, select: { id: true } });
+  await tx.category.update({
+    where: { id: record.id },
+    data: { code: code || `CAT-${pad(record.id)}` },
+  });
+  return { id: record.id };
+}
+
+async function saveAttribute(tx, id, v) {
+  // Collation is case-insensitive, so "size" and "Size" are the same attribute.
+  if (await tx.attribute.findFirst({ where: { name: v.name, ...(id ? { id: { not: id } } : {}) } }))
+    throw invalid("name", `An attribute named “${v.name}” already exists`);
+  if (!id) return tx.attribute.create({ data: v, select: { id: true } });
+  const before = await tx.attribute.findUniqueOrThrow({ where: { id } });
+  await tx.attribute.update({ where: { id }, data: v });
+  if (before.position !== v.position) await retitle(tx, {});
+  return { id };
+}
+
+async function saveValue(tx, id, v) {
+  if (!(await tx.attribute.findUnique({ where: { id: v.attributeId }, select: { id: true } })))
+    throw invalid("attributeId", "Select an existing parent attribute");
+  if (
+    await tx.attributeValue.findFirst({
+      where: { attributeId: v.attributeId, value: v.value, ...(id ? { id: { not: id } } : {}) },
+    })
+  )
+    throw invalid("value", `“${v.value}” already exists under this attribute`);
+  if (!id) return tx.attributeValue.create({ data: v, select: { id: true } });
+  const before = await tx.attributeValue.findUniqueOrThrow({
+    where: { id },
+    select: { attributeId: true, value: true, _count: { select: { options: true } } },
+  });
+  if (before.attributeId !== v.attributeId && before._count.options)
+    throw conflict(
+      `“${before.value}” is used by ${before._count.options} variant(s); it cannot move to another attribute.`,
+    );
+  await tx.attributeValue.update({ where: { id }, data: v });
+  if (before.value !== v.value) await retitle(tx, { valueId: id });
   return { id };
 }
 
@@ -194,6 +351,9 @@ export async function saveAdmin(resource, id, input) {
   const record = await prisma.$transaction(
     async (tx) => {
       if (resource === "products") return saveProduct(tx, id, v);
+      if (resource === "categories") return saveCategory(tx, id, v);
+      if (resource === "attributes") return saveAttribute(tx, id, v);
+      if (resource === "attributeValues") return saveValue(tx, id, v);
       if (resource === "inventory") {
         const before = await tx.variant.findUniqueOrThrow({ where: { id } });
         const { stock, lowStockThreshold } = v;
@@ -253,8 +413,30 @@ export async function removeAdmin(resource, id) {
       data: { deletedAt: new Date(), status: "ARCHIVED" },
     });
   else if (Object.hasOwn(models, resource)) {
-    if (resource === "categories" && (await prisma.product.count({ where: { categoryId: id } })))
-      throw conflict("Move this category's products first, or hide the category.");
+    if (resource === "categories") {
+      const c = await prisma.category.findUnique({
+        where: { id },
+        select: { _count: { select: { products: true, children: true } } },
+      });
+      if (c?._count.children)
+        throw conflict("Move or delete this category's subcategories first.");
+      if (c?._count.products)
+        throw conflict("Move this category's products first, or hide the category.");
+    }
+    if (resource === "attributes") {
+      const used = await prisma.variantOption.count({ where: { attributeId: id } });
+      if (used)
+        throw conflict(
+          `This attribute is used by ${used} product variant(s). Remove it from those products first.`,
+        );
+    }
+    if (resource === "attributeValues") {
+      const used = await prisma.variantOption.count({ where: { valueId: id } });
+      if (used)
+        throw conflict(
+          `This value is used by ${used} product variant(s). Remove those variants first.`,
+        );
+    }
     await prisma[models[resource]].delete({ where: { id } });
   } else throw unavailable();
   revalidateTag("catalog");

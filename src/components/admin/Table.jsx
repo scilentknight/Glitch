@@ -1,8 +1,9 @@
 import Link from "next/link";
-import { ArrowDownUp, ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { ArrowDownUp, ChevronLeft, ChevronRight, ImageOff, Search } from "lucide-react";
 import { directory, human, money, date, moment, tableUrl } from "@/lib/admin/directory";
 import { Action, Badge } from "./Panel";
 import RegionFilter from "./RegionFilter";
+import { variantLabel } from "@/lib/variants";
 
 const stack = (a, b) => (
   <div className="ops-cell">
@@ -15,7 +16,20 @@ function columns(resource, level) {
   switch (resource) {
     case "products":
       return [
-        ["Product", "name", (r) => stack(r.name, r.slug)],
+        [
+          "Image",
+          "",
+          (r) =>
+            r.images?.[0] && /^\/(?![\\/])[^\\\s]*$/.test(r.images[0].url) ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img className="ops-thumb" src={r.images[0].url} alt={r.images[0].alt || ""} loading="lazy" />
+            ) : (
+              <span className="ops-thumb ops-thumb-empty" aria-label="No image">
+                <ImageOff size={16} />
+              </span>
+            ),
+        ],
+        ["Product", "name", (r) => stack(r.name, r.code || r.slug)],
         ["Category", "", (r) => r.category.name],
         ["Variants", "", (r) => r._count.variants],
         ["Status", "status", (r) => <Badge value={r.status} />],
@@ -52,7 +66,7 @@ function columns(resource, level) {
       ];
     case "inventory":
       return [
-        ["SKU", "sku", (r) => stack(r.sku, `${r.product.name} · ${r.color} / ${r.size}`)],
+        ["SKU", "sku", (r) => stack(r.sku, `${r.product.name} · ${variantLabel(r)}`)],
         ["Price", "price", (r) => money(r.price)],
         ["On hand", "stock", (r) => r.stock],
         ["Alert at", "", (r) => r.lowStockThreshold],
@@ -239,7 +253,7 @@ export function AdminTable({ resource, data, params, options }) {
             label="Category"
             all="All categories"
             value={params.categoryId}
-            options={options.categories.map((c) => [c.id, c.name])}
+            options={options.categories.map((c) => [c.id, `${"\u00a0\u00a0".repeat(c.depth || 0)}${c.depth ? "└ " : ""}${c.name}`])}
           />
         )}
         {resource === "inventory" && (

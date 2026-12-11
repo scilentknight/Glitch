@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { descendantIds, flattenTree } from "@/lib/tree";
 import { HttpError, parse } from "@/lib/api";
 import { listQuery, chartQuery, dropStatus, statusList } from "./policies.js";
 
@@ -8,6 +9,7 @@ const productBase = {
   ...stamp,
   name: true,
   slug: true,
+  code: true,
   categoryId: true,
   status: true,
   category: { select: named },
@@ -43,7 +45,20 @@ const dropSelect = {
   status: true,
 };
 const catalogSelect = {
-  categories: { ...stamp, name: true, slug: true, visible: true, position: true },
+  categories: {
+    ...stamp,
+    name: true,
+    slug: true,
+    code: true,
+    description: true,
+    image: true,
+    banner: true,
+    parentId: true,
+    parent: { select: named },
+    visible: true,
+    position: true,
+    _count: { select: { products: true, children: true } },
+  },
   banners: {
     ...stamp,
     title: true,
@@ -55,9 +70,28 @@ const catalogSelect = {
   },
   sections: { ...stamp, key: true, title: true, position: true, visible: true },
 };
+const attributeSelect = {
+  ...stamp,
+  name: true,
+  position: true,
+  values: {
+    orderBy: [{ position: "asc" }, { id: "asc" }],
+    select: { id: true, value: true, position: true, _count: { select: { options: true } } },
+  },
+  _count: { select: { values: true, options: true } },
+};
+const valueSelect = {
+  ...stamp,
+  value: true,
+  position: true,
+  attributeId: true,
+  attribute: { select: named },
+  _count: { select: { options: true } },
+};
 const variants = {
   ...stamp,
   sku: true,
+  title: true,
   color: true,
   size: true,
   stock: true,
@@ -79,7 +113,14 @@ const modelNames = {
   drops: "drop",
   banners: "banner",
   addresses: "address",
+  attributes: "attribute",
+  attributeValues: "attributeValue",
 };
+/** A category and all of its descendants, so a parent filter includes nested products. */
+async function branch(id) {
+  const rows = await prisma.category.findMany({ select: { id: true, parentId: true } });
+  return [...descendantIds(rows, id)];
+}
 const by = (value, key) => (value ? { [key]: value } : {});
 function status(value, allowed) {
   if (value && !allowed.includes(value))
@@ -100,19 +141,24 @@ export async function listAdmin(resource, params) {
     case "products":
       where = {
         deletedAt: null,
-        ...by(p.categoryId, "categoryId"),
+        ...(p.categoryId ? { categoryId: { in: await branch(p.categoryId) } } : {}),
         ...status(p.status, ["ACTIVE", "DRAFT", "ARCHIVED"]),
         ...(q
           ? {
               OR: [
                 { name: contains(q) },
                 { slug: contains(q) },
+                { code: contains(q) },
                 { variants: { some: { sku: contains(q) } } },
               ],
             }
           : {}),
       };
-      select = { ...productBase, _count: { select: { variants: true } } };
+      select = {
+        ...productBase,
+        images: { orderBy: { position: "asc" }, take: 1, select: { url: true, alt: true } },
+        _count: { select: { variants: true } },
+      };
       sorts = ["name", "status", "createdAt", "updatedAt"];
       break;
     case "categories":
@@ -121,14 +167,29 @@ export async function listAdmin(resource, params) {
       select = catalogSelect[resource];
       where = {
         ...flag(p.visible, "visible"),
-        ...search(q, resource === "categories" ? ["name", "slug"] : ["title"]),
+        ...search(q, resource === "categories" ? ["name", "slug", "code"] : ["title"]),
       };
       sorts = ["position", "createdAt", resource === "categories" ? "name" : "title"];
       defaultSort = "position";
       break;
+    case "attributes":
+      where = search(q, ["name"]);
+      select = attributeSelect;
+      sorts = ["position", "name", "createdAt"];
+      defaultSort = "position";
+      break;
+    case "attributeValues":
+      where = { ...by(p.attributeId, "attributeId"), ...search(q, ["value"]) };
+      select = valueSelect;
+      sorts = ["position", "value", "createdAt"];
+      defaultSort = "position";
+      break;
     case "inventory":
       where = {
-        product: { deletedAt: null, ...by(p.categoryId, "categoryId") },
+        product: {
+          deletedAt: null,
+          ...(p.categoryId ? { categoryId: { in: await branch(p.categoryId) } } : {}),
+        },
         ...(p.low === "1" ? { stock: { lte: prisma.variant.fields.lowStockThreshold } } : {}),
         ...(q ? { OR: [{ sku: contains(q) }, { product: { name: contains(q) } }] } : {}),
       };
@@ -283,11 +344,20 @@ export async function readAdmin(resource, id) {
       description: true,
       seoTitle: true,
       seoDescription: true,
-      option1Name: true,
-      option2Name: true,
       images: { orderBy: { position: "asc" }, select: { url: true, alt: true } },
-      variants: { orderBy: { id: "asc" }, select: variants },
+      variants: {
+        orderBy: { id: "asc" },
+        select: {
+          ...variants,
+          image: true,
+          optionKey: true,
+          options: { select: { attributeId: true, valueId: true } },
+          images: { orderBy: { position: "asc" }, select: { url: true, alt: true } },
+        },
+      },
     },
+    attributes: attributeSelect,
+    attributeValues: valueSelect,
     ...catalogSelect,
     drops: { ...dropSelect, products: { select: { productId: true, product: { select: named } } } },
     inventory: { ...variants, product: { select: named } },
@@ -305,6 +375,7 @@ export async function readAdmin(resource, id) {
           sku: true,
           color: true,
           size: true,
+          options: true,
           price: true,
           quantity: true,
         },
@@ -394,4 +465,30 @@ export async function dashboard(params) {
     units: best._sum.quantity || 0,
     lowStock,
   };
+}
+
+/** Every category for tree views and hierarchical selectors (bounded; categories are few). */
+export async function categoryRows() {
+  const rows = await prisma.category.findMany({
+    select: catalogSelect.categories,
+    orderBy: [{ position: "asc" }, { id: "asc" }],
+    take: 5000,
+  });
+  return flattenTree(rows);
+}
+
+/** Attribute types with their ordered values, for the variant builder. */
+export function attributeCatalog() {
+  return prisma.attribute.findMany({
+    orderBy: [{ position: "asc" }, { id: "asc" }],
+    select: {
+      id: true,
+      name: true,
+      position: true,
+      values: {
+        orderBy: [{ position: "asc" }, { id: "asc" }],
+        select: { id: true, value: true, position: true },
+      },
+    },
+  });
 }

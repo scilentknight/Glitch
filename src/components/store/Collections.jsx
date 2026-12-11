@@ -11,6 +11,8 @@ export default function Collections({
   hasCatalog = true,
 }) {
   const Heading = standalone ? "h1" : "h2";
+  // The grid shows top-level collections; their subcategories open from the shop page.
+  const tops = categories.filter((c) => !c.depth);
   return (
     <section className="store-frame store-section collections-section" id="collections" data-reveal>
       <div className="section-line">
@@ -27,9 +29,9 @@ export default function Collections({
           Shop all <ArrowUpRight size={17} />
         </Link>
       </div>
-      {categories.length ? (
+      {tops.length ? (
         <div className="collection-grid">
-          {categories.map((c, i) => (
+          {tops.map((c, i) => (
             <Link
               className="collection-card"
               key={c.id}
@@ -60,6 +62,11 @@ export default function Collections({
                     {String(c.count).padStart(2, "0")} {c.count === 1 ? "piece" : "pieces"}
                   </small>
                   <h3>{c.name}</h3>
+                  {c.childCount > 0 && (
+                    <small className="collection-sub">
+                      {c.childCount} {c.childCount === 1 ? "subcategory" : "subcategories"}
+                    </small>
+                  )}
                 </div>
                 <span className="collection-arrow">
                   <ArrowUpRight size={18} />

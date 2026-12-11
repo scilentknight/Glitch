@@ -2,8 +2,8 @@ import { notFound } from "next/navigation";
 import { adminPageUser } from "@/lib/admin/access";
 import { directory, human, moment } from "@/lib/admin/directory";
 import { idSchema } from "@/lib/admin/policies";
-import { readAdmin } from "@/lib/admin/queries";
-import { prisma } from "@/lib/prisma";
+import { attributeCatalog, categoryRows, readAdmin } from "@/lib/admin/queries";
+import { variantLabel } from "@/lib/variants";
 import { Action, Back, Badge, Heading } from "@/components/admin/Panel";
 import Editor from "@/components/admin/Editor";
 import OrderDetail from "@/components/admin/OrderDetail";
@@ -14,7 +14,8 @@ export default async function RecordPage({ params }) {
   if (!Object.hasOwn(directory, resource)) notFound();
   const def = directory[resource],
     fresh = id === "new";
-  if ((fresh && !def.create) || (!fresh && !idSchema.safeParse(id).success)) notFound();
+  if (def.custom || (fresh && !def.create) || (!fresh && !idSchema.safeParse(id).success))
+    notFound();
   let r;
   try {
     r = fresh ? null : JSON.parse(JSON.stringify(await readAdmin(resource, Number(id))));
@@ -22,13 +23,10 @@ export default async function RecordPage({ params }) {
     if (e.status === 404) notFound();
     throw e;
   }
-  const categories =
-    resource === "products"
-      ? await prisma.category.findMany({
-          select: { id: true, name: true },
-          orderBy: { name: "asc" },
-        })
-      : [];
+  const [categories, attributes] = await Promise.all([
+    ["products", "categories"].includes(resource) ? categoryRows() : [],
+    resource === "products" ? attributeCatalog() : [],
+  ]);
   const title = fresh
     ? `New ${def.one}`
     : r.name ||
@@ -48,7 +46,7 @@ export default async function RecordPage({ params }) {
           fresh
             ? "Create a new record in the operations directory."
             : resource === "inventory"
-              ? `${r.product.name} · ${r.color} / ${r.size}`
+              ? `${r.product.name} · ${variantLabel(r)}`
               : `Record #${id} · Updated ${moment(r.updatedAt)} NPT`
         }
       >
@@ -127,7 +125,8 @@ export default async function RecordPage({ params }) {
           key={`${resource}:${id}:${r?.updatedAt || ""}`}
           resource={resource}
           record={r}
-          categories={categories}
+          categories={JSON.parse(JSON.stringify(categories))}
+          attributes={attributes}
         />
       )}
     </>

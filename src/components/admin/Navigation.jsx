@@ -16,6 +16,7 @@ import {
   Map,
   MapPin,
   RadioTower,
+  Tags,
   UsersRound,
 } from "lucide-react";
 import { directory } from "@/lib/admin/directory";
@@ -24,6 +25,7 @@ import { GlitchLogo } from "@/components/ui/Brand";
 const icons = {
   products: Archive,
   categories: FolderTree,
+  attributes: Tags,
   drops: RadioTower,
   inventory: Boxes,
   movements: Activity,

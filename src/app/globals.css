@@ -652,6 +652,63 @@ select:disabled {
   border-color: #00b762;
   background: #0b2416;
 }
+.chip-row [aria-current="page"] {
+  color: #e8fff1;
+  border-color: #00b762;
+}
+.subcategory-tabs {
+  padding: 12px 0 2px;
+}
+.subcategory-tabs > a {
+  min-height: 38px;
+  font-size: 12px;
+  gap: 4px;
+}
+.category-hero {
+  position: relative;
+  display: grid;
+  align-content: end;
+  min-height: 220px;
+  margin-bottom: 8px;
+  padding: 28px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: #111311;
+}
+.category-hero > .glitch-image,
+.category-hero > .glitch-image img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.category-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgb(10 12 10 / 0.1), rgb(10 12 10 / 0.86));
+}
+.category-hero > div {
+  position: relative;
+  z-index: 1;
+  max-width: 680px;
+}
+.category-hero h1 {
+  margin: 6px 0 8px;
+}
+.category-hero p {
+  color: #c8ccc6;
+}
+.category-hero .chip-row {
+  margin-top: 14px;
+}
+.collection-sub {
+  display: block;
+  color: #a7ada5;
+  font-size: 11px;
+  margin-top: 4px;
+}
 .tool-buttons {
   gap: 8px;
   flex: none;
@@ -1427,6 +1484,25 @@ select option {
   text-decoration: line-through;
   border-style: dashed;
   background: #171917;
+}
+.variant-options button[data-state="other"]:not([aria-pressed="true"]) {
+  color: #a7ada5;
+  border-style: dashed;
+}
+.variant-options button[data-state="soldout"] {
+  text-decoration: line-through;
+  color: #90958d;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 .variant-selector > .add-action {
   margin-top: 8px;
