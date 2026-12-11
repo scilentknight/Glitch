@@ -29,16 +29,38 @@ export function combinations(groups) {
   );
 }
 
+/** True when every option pair in `part` also appears in `whole`. */
+export function contains(whole, part) {
+  return part.every((p) =>
+    whole.some((w) => w.attributeId === p.attributeId && w.valueId === p.valueId),
+  );
+}
+
 /**
  * Keep existing rows (with their SKU, price, stock and images) for planned combinations
- * and create fresh rows for the rest, in planned order.
+ * and create fresh rows for the rest, in planned order. Exact matches win; then, when an
+ * attribute was added, each remaining row moves to one combination that extends its options
+ * (so "Black / L" becomes "Black / L / Cotton" instead of being lost). Each row is used once.
  * @param {{attributeId:number,valueId:number}[][]} planned
  * @param {Array<{options?:object[]}>} current
  * @param {(options:object[])=>object} fresh
  */
 export function mergeVariants(planned, current, fresh) {
-  const byKey = new Map(current.map((v) => [optionKey(v.options || []), v]));
-  return planned.map((options) => byKey.get(optionKey(options)) || { ...fresh(options), options });
+  const used = new Set();
+  const take = (pick) => {
+    const i = current.findIndex((v, index) => !used.has(index) && pick(v));
+    if (i < 0) return null;
+    used.add(i);
+    return current[i];
+  };
+  const exact = planned.map((options) =>
+    take((v) => optionKey(v.options || []) === optionKey(options)),
+  );
+  return planned.map((options, i) => {
+    if (exact[i]) return exact[i];
+    const carried = take((v) => (v.options || []).length > 0 && contains(options, v.options));
+    return carried ? { ...carried, options } : { ...fresh(options), options };
+  });
 }
 
 const lookup = (collection, id) =>
